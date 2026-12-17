@@ -3,7 +3,7 @@
 
     python port/tests/check_framerate.py RH_PC ROM [STATE[:KIND[:SCRIPT]] ...]
                                          [--frames N] [--seed N] [--aspect A] [--work DIR]
-                                         [--api opengl|vulkan]
+                                         [--api opengl|vulkan|direct3d]
                                          [--keep]
 
 Each state is run twice with the same presses, at frame_rate 0 and 60. Without a SCRIPT the
@@ -213,7 +213,7 @@ def main():
     ap.add_argument("--aspect", default="4:3")
     ap.add_argument("--radius", type=int, default=40, help="pixels of the picture (default 40)")
     ap.add_argument("--work", default=str(ROOT / "build/framerate_check"))
-    ap.add_argument("--api", help="the hardware renderer's API: opengl (rh_pc's default) or vulkan")
+    ap.add_argument("--api", help="the hardware renderer's API: opengl, vulkan or direct3d")
     ap.add_argument("--keep", action="store_true", help="keep the failed states' pictures")
     a = ap.parse_args()
     if a.api:

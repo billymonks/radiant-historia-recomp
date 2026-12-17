@@ -41,6 +41,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Buffers the 3D picture is read back through (Read3dDo). Two is enough for a frame of
+ * slack; a third leaves the driver more room when it runs further ahead. */
+#define RH_READ_BUFS 3
+
+
 #include "fsr1_glsl.h"
 #include "gl_api.h"
 #include "gl_gpu.h"
@@ -647,6 +652,9 @@ static struct {
     BOOL ipOn;        /* ip is shown in place of tgt[] */
     GLuint readFbo, readTex;
     int readW, readH;
+    GLuint readPbo[RH_READ_BUFS]; /* the 3D picture is collected a frame later (Read3dDo) */
+    BOOL readPboFull[RH_READ_BUFS];
+    int readCur;
     /* compose */
     GLuint recTex[3];
     int recW[3], recH[3];
@@ -1292,9 +1300,16 @@ static void Read3d(void *user, u32 serial, u16 *color, u8 *alpha, int w, int h) 
     gGpuStat.reads++;
 }
 
+/* Reads the 3D picture back for the DS's display capture. A blocking read would serialise the
+ * frame: the processor waits for the graphics chip, so neither runs ahead, and that costs far
+ * more than the copy itself (at 144 Hz the title screen loses a third of its pictures). The
+ * copy goes to a pixel buffer instead and is collected on the next frame, so the capture sees
+ * the 3D of the frame before it. */
 static void Read3dDo(u32 serial, u16 *color, u8 *alpha, int w, int h) {
     Target *t = &G.tgt[serial & 1];
-    static u8 px[640 * 480 * 4];
+    GLsizeiptr bytes = (GLsizeiptr)w * (GLsizeiptr)h * 4;
+    int cur = G.readCur, prev = (cur + RH_READ_BUFS - 1) % RH_READ_BUFS; /* written a frame ago */
+    const u8 *px;
     int x, y;
     if (!t->valid || t->serial != serial || w * h > 640 * 480) {
         memset(color, 0, (size_t)(w * h) * sizeof(u16));
@@ -1309,6 +1324,19 @@ static void Read3dDo(u32 serial, u16 *color, u8 *alpha, int w, int h) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, G.readTex, 0);
         G.readW = w;
         G.readH = h;
+        /* a new size: the buffers hold a picture of the old one */
+        if (G.readPbo[0]) glDeleteBuffers(RH_READ_BUFS, G.readPbo);
+        memset(G.readPbo, 0, sizeof G.readPbo);
+        memset(G.readPboFull, 0, sizeof G.readPboFull);
+    }
+    if (!G.readPbo[0]) {
+        int i;
+        glGenBuffers(RH_READ_BUFS, G.readPbo);
+        for (i = 0; i < RH_READ_BUFS; i++) {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, G.readPbo[i]);
+            glBufferData(GL_PIXEL_PACK_BUFFER, bytes, NULL, GL_STREAM_READ);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -1320,8 +1348,25 @@ static void Read3dDo(u32 serial, u16 *color, u8 *alpha, int w, int h) {
     glBlitFramebuffer(0, 0, t->W, t->H, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, G.readFbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, G.readPbo[cur]);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, NULL); /* into the buffer; not waited for */
+    G.readPboFull[cur] = TRUE;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    G.readCur = (cur + 1) % RH_READ_BUFS;
+    if (!G.readPboFull[prev]) { /* the first frame after a start or a change of size */
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        memset(color, 0, (size_t)(w * h) * sizeof(u16));
+        memset(alpha, 0, (size_t)(w * h));
+        return;
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, G.readPbo[prev]);
+    px = (const u8 *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT);
+    if (px == NULL) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        memset(color, 0, (size_t)(w * h) * sizeof(u16));
+        memset(alpha, 0, (size_t)(w * h));
+        return;
+    }
     for (y = 0; y < h; y++) {
         const u8 *s = px + (size_t)(h - 1 - y) * (size_t)w * 4;
         for (x = 0; x < w; x++, s += 4) {
@@ -1331,6 +1376,8 @@ static void Read3dDo(u32 serial, u16 *color, u8 *alpha, int w, int h) {
             alpha[y * w + x] = (u8)(a < 0 ? 0 : a > 31 ? 31 : a);
         }
     }
+    glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 }
 
 static void Load3d(void *user, u32 serial, u32 tv, const u16 *color, const u8 *alpha, int w, int h) {
@@ -1486,6 +1533,7 @@ static void FreeGl(void) {
     if (G.clearImg) glDeleteTextures(1, &G.clearImg);
     if (G.readFbo) glDeleteFramebuffers(1, &G.readFbo);
     if (G.readTex) glDeleteTextures(1, &G.readTex);
+    if (G.readPbo[0]) glDeleteBuffers(RH_READ_BUFS, G.readPbo);
     if (G.outFbo) glDeleteFramebuffers(1, &G.outFbo);
     for (i = 0; i < 3; i++) {
         if (G.recTex[i]) glDeleteTextures(1, &G.recTex[i]);

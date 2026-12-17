@@ -46,6 +46,9 @@ extern "C" {
 
 struct DxImg {
     ID3D11Texture2D *tex, *staging;
+    ID3D11Texture2D *aStage[2];  /* Dx_ImgReadAsync: one is filled while the other is read */
+    int aW[2], aH[2], aCur;
+    BOOL aFull[2];
     ID3D11ShaderResourceView *srv, *srvMip[VK_IMG_MIPS];
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
@@ -157,6 +160,8 @@ void Dx_ImgFree(VkImg *im) {
         REL(x->rtv);
         REL(x->dsv);
         REL(x->staging);
+        REL(x->aStage[0]);
+        REL(x->aStage[1]);
         REL(x->tex);
         free(x->read);
         free(x);
@@ -275,6 +280,62 @@ static const u8 *ReadBack(ID3D11Texture2D *src, ID3D11Texture2D **st, u8 **buf, 
     for (y = 0; y < h; y++) memcpy(*buf + (size_t)y * (size_t)w * (size_t)bpp, (const u8 *)m.pData + (size_t)y * m.RowPitch, (size_t)w * (size_t)bpp);
     D.ctx->Unmap(*st, 0);
     return *buf;
+}
+
+/* A staging texture of this size in slot i. */
+static BOOL AsyncStage(DxImg *x, int i, int w, int h, DXGI_FORMAT fmt) {
+    D3D11_TEXTURE2D_DESC td;
+    if (x->aStage[i] && x->aW[i] == w && x->aH[i] == h) return TRUE;
+    REL(x->aStage[i]);
+    x->aFull[i] = FALSE;
+    memset(&td, 0, sizeof td);
+    td.Width = (UINT)w;
+    td.Height = (UINT)h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = fmt;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_STAGING;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(D.dev->CreateTexture2D(&td, NULL, &x->aStage[i]))) return FALSE;
+    x->aW[i] = w;
+    x->aH[i] = h;
+    return TRUE;
+}
+
+/* Level 0's bytes without waiting for the graphics chip: copies this frame's picture to one
+ * staging texture and reads the one copied last frame, which the chip has long since finished.
+ * Mapping the fresh copy instead would serialise the frame. NULL while nothing is ready. */
+const u8 *Dx_ImgReadAsync(VkImg *im) {
+    DxImg *x = (DxImg *)im->chunk;
+    D3D11_MAPPED_SUBRESOURCE m;
+    int w = im->w, h = im->h, bpp, cur, prev, y;
+    size_t need;
+    const u8 *out = NULL;
+    if (!x || im->samples > 1) return NULL;
+    bpp = FmtBytes(im->fmt);
+    need = (size_t)w * (size_t)h * (size_t)bpp;
+    cur = x->aCur;
+    prev = cur ^ 1;
+    if (!AsyncStage(x, cur, w, h, Fmt(im->fmt))) return NULL;
+    if (x->readCap < need) {
+        free(x->read);
+        x->read = (u8 *)malloc(need);
+        x->readCap = x->read ? need : 0;
+        if (!x->read) return NULL;
+    }
+    D.ctx->CopySubresourceRegion(x->aStage[cur], 0, 0, 0, 0, x->tex, 0, NULL);
+    x->aFull[cur] = TRUE;
+    if (x->aFull[prev] && x->aW[prev] == w && x->aH[prev] == h &&
+        SUCCEEDED(D.ctx->Map(x->aStage[prev], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) {
+        for (y = 0; y < h; y++)
+            memcpy(x->read + (size_t)y * (size_t)w * (size_t)bpp,
+                   (const u8 *)m.pData + (size_t)y * m.RowPitch, (size_t)w * (size_t)bpp);
+        D.ctx->Unmap(x->aStage[prev], 0);
+        out = x->read;
+    }
+    x->aCur = prev;
+    return out;
 }
 
 const u8 *Dx_ImgRead(VkImg *im) {

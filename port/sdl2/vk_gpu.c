@@ -100,6 +100,7 @@ static struct {
     BOOL fxaa;
     Target ms, tgt[2], ip;
     BOOL ipOn;
+    int readW, readH; /* the size of the 3D picture last read back (Read3d) */
     VkImg clearImg, dummy;
     VkImg rec[3], out[3];
     VkPipe poly[PP_COUNT];
@@ -859,12 +860,16 @@ static void Read3d(void *user, u32 serial, u16 *color, u8 *alpha, int w, int h) 
     const u8 *px = NULL;
     int x, y;
     (void)user;
-    if (t->valid && t->serial == serial) px = Vk_ImgRead(&t->color[t->cur]);
+    if (t->valid && t->serial == serial) px = Vk_ImgReadAsync(&t->color[t->cur]);
     if (!px) {
+        /* nothing new to be had: keep the picture already there rather than blink */
+        if (V.readW == w && V.readH == h) return;
         memset(color, 0, (size_t)(w * h) * sizeof(u16));
         memset(alpha, 0, (size_t)(w * h));
         return;
     }
+    V.readW = w;
+    V.readH = h;
     /* the nearest pixels of the picture at w x h; its rows run from the bottom */
     for (y = 0; y < h; y++) {
         int sy = (int)(((double)(h - 1 - y) + 0.5) * t->H / h);

@@ -47,6 +47,10 @@ VK_API_DEVICE(VK_API_DEFINE)
 VkCoreInfo gVk;
 
 #define SLOTS 2
+/* Buffers the 3D picture is read back through without waiting (Vk_ImgReadAsync). Three, so the
+ * picture collected is two frames old and the work that filled it is finished: with one frame
+ * its fence still belongs to a submission the display gates. */
+#define READ_BUFS 3
 #define ARENA_BYTES (8u << 20)
 #define ARENA_MAX 32
 #define CHUNK_BYTES (64u << 20)
@@ -117,6 +121,14 @@ static struct {
     VkDeviceMemory readMem;
     u8 *readPtr;
     VkDeviceSize readSize;
+    /* Vk_ImgReadAsync: the copy of one frame is collected on the next */
+    VkBuffer aBuf[READ_BUFS];
+    VkDeviceMemory aMem[READ_BUFS];
+    u8 *aPtr[READ_BUFS];
+    VkDeviceSize aSize[READ_BUFS];
+    int aW[READ_BUFS], aH[READ_BUFS], aSlot[READ_BUFS];
+    BOOL aFull[READ_BUFS];
+    int aCur;
     VkDescriptorSetLayout setLayout[2][MAX_TEX + 1];
     VkPipelineLayout pipeLayout[2][MAX_TEX + 1];
     VkDebugUtilsMessengerEXT dbg;
@@ -589,7 +601,7 @@ static BOOL ReadReserve(VkDeviceSize n) {
     return TRUE;
 }
 
-static void CopyOut(VkImage img, int w, int h) {
+static void CopyOutTo(VkBuffer dst, VkImage img, int w, int h) {
     VkBufferImageCopy r;
     memset(&r, 0, sizeof r);
     r.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -597,7 +609,48 @@ static void CopyOut(VkImage img, int w, int h) {
     r.imageExtent.width = (u32)w;
     r.imageExtent.height = (u32)h;
     r.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(Vk_Cmd(), img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, S.readBuf, 1, &r);
+    vkCmdCopyImageToBuffer(Vk_Cmd(), img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &r);
+}
+
+static void CopyOut(VkImage img, int w, int h) { CopyOutTo(S.readBuf, img, w, h); }
+
+/* Room for one picture in buffer i. */
+static BOOL AsyncReserve(int i, VkDeviceSize n) {
+    if (S.aSize[i] >= n) return TRUE;
+    vkDeviceWaitIdle(gVk.dev);
+    if (S.aBuf[i]) vkDestroyBuffer(gVk.dev, S.aBuf[i], NULL);
+    if (S.aMem[i]) vkFreeMemory(gVk.dev, S.aMem[i], NULL);
+    S.aBuf[i] = VK_NULL_HANDLE;
+    S.aMem[i] = VK_NULL_HANDLE;
+    S.aSize[i] = 0;
+    S.aFull[i] = FALSE;
+    if (!HostBuffer(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &S.aBuf[i], &S.aMem[i], &S.aPtr[i])) return FALSE;
+    S.aSize[i] = n;
+    return TRUE;
+}
+
+/* Level 0's bytes without waiting for the graphics chip: records a copy of this frame's picture
+ * and gives back the one recorded last frame, which the chip has long since finished. Waiting
+ * here instead serialises the frame (vk_gpu.c, Read3d). NULL until a frame has gone by. */
+const u8 *Vk_ImgReadAsync(VkImg *im) {
+    DXR(Dx_ImgReadAsync(im))
+    VkDeviceSize need = (VkDeviceSize)im->w * (VkDeviceSize)im->h * 4;
+    int cur = S.aCur, prev = (cur + READ_BUFS - 2) % READ_BUFS;
+    const u8 *out = NULL;
+    if (!im->img || !AsyncReserve(cur, need)) return NULL;
+    Vk_ImgTo(im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    CopyOutTo(S.aBuf[cur], im->img, im->w, im->h);
+    S.aFull[cur] = TRUE;
+    S.aW[cur] = im->w;
+    S.aH[cur] = im->h;
+    S.aSlot[cur] = S.cur;
+    if (S.aFull[prev] && S.aW[prev] == im->w && S.aH[prev] == im->h) {
+        int sl = S.aSlot[prev];
+        if (S.slot[sl].submitted) vkWaitForFences(gVk.dev, 1, &S.slot[sl].fence, VK_TRUE, UINT64_MAX);
+        out = S.aPtr[prev];
+    }
+    S.aCur = (cur + 1) % READ_BUFS;
+    return out;
 }
 
 const u8 *Vk_ImgRead(VkImg *im) {

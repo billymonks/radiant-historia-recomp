@@ -93,6 +93,8 @@ typedef void (APIENTRY *RHPFN_Flush)(void);
     X(PFNGLBINDBUFFERPROC, BindBuffer) \
     X(PFNGLBUFFERDATAPROC, BufferData) \
     X(PFNGLBUFFERSUBDATAPROC, BufferSubData) \
+    X(PFNGLMAPBUFFERRANGEPROC, MapBufferRange) \
+    X(PFNGLUNMAPBUFFERPROC, UnmapBuffer) \
     X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays) \
     X(PFNGLDELETEVERTEXARRAYSPROC, DeleteVertexArrays) \
     X(PFNGLBINDVERTEXARRAYPROC, BindVertexArray) \
@@ -193,6 +195,8 @@ int GlApi_Load(void);
 #define glBindBuffer rhgl_BindBuffer
 #define glBufferData rhgl_BufferData
 #define glBufferSubData rhgl_BufferSubData
+#define glMapBufferRange rhgl_MapBufferRange
+#define glUnmapBuffer rhgl_UnmapBuffer
 #define glGenVertexArrays rhgl_GenVertexArrays
 #define glDeleteVertexArrays rhgl_DeleteVertexArrays
 #define glBindVertexArray rhgl_BindVertexArray

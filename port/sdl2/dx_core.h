@@ -21,6 +21,7 @@ void Dx_ImgFree(VkImg *im);
 void Dx_ImgUpload(VkImg *im, const void *px, size_t bytes);
 void Dx_ImgMips(VkImg *im);
 const u8 *Dx_ImgRead(VkImg *im);
+const u8 *Dx_ImgReadAsync(VkImg *im);
 
 BOOL Dx_Pipe(VkPipe *out, const VkPipeDesc *d);
 void Dx_PipeFree(VkPipe *p);

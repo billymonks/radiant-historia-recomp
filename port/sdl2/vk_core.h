@@ -110,6 +110,8 @@ void Vk_ImgUpload(VkImg *im, const void *px, size_t bytes); /* all of level 0; l
                                                              * ready to sample */
 void Vk_ImgMips(VkImg *im);                                 /* makes the other levels from level 0 */
 const u8 *Vk_ImgRead(VkImg *im);                            /* level 0's bytes; submits and waits */
+const u8 *Vk_ImgReadAsync(VkImg *im);                       /* the same a frame late, without
+                                                             * waiting; NULL until then */
 
 BOOL Vk_Pipe(VkPipe *out, const VkPipeDesc *d);
 void Vk_PipeFree(VkPipe *p);
