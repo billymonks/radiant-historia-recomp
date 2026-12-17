@@ -292,6 +292,7 @@ int hw_tex_filter; /* hw.h: 1 filters repeated textures, 2 every 3D texture */
 #ifndef HW_GPU_EXTERNAL
 int hw_tv_side;      /* hw.h: the extra width of a tv frame at each side */
 int hw_precise_geom; /* hw.h: matrices and vertices finer than the DS's */
+int hw_guard_band = 1; /* hw.h: a hardware renderer cuts the frame's sides itself */
 int hw_interp;       /* hw.h: keep the lists' polygons for frames in between */
 int hw_motion;       /* hw.h: give each vertex's place in the previous picture */
 int hw_interp_flat;  /* hw.h: interpolate 2D polygons too (a battle's sprites) */
@@ -1137,6 +1138,48 @@ static void note_reject(int why, const CVtx *const *in, int n, u32 attr) {
     }
 }
 
+/* ---- Guard band (hw_guard_band, hw.h) ----
+ * A cut polygon is drawn as a fan of triangles (gpu_shared.c, PolyVerts), which maps the texture
+ * of a quad whose corners are not in one plane differently from the DS's scanlines; the cut moves
+ * with the camera, so ground at the frame's edge warped. A hardware renderer cuts there anyway,
+ * so the sides are left to it. Still cut here: the near and far planes, a viewport smaller than
+ * the frame (the backends set no scissor inside it), and polygons past GX_SIDE_GUARD. An uncut
+ * polygon costs the vertex RAM of its own corners, a little less than the hardware's piece. */
+#define GX_SIDE_GUARD 2048 /* viewport pixels past each edge */
+
+/* vpW and vpH get the viewport's size, which the guard is measured in. */
+static BOOL side_guard_full(BOOL vpTv, int x1, int y1, int x2, int y2, s64 *vpW, s64 *vpH) {
+    int w = vpTv ? HW_TV_W + 2 * hw_tv_side : SCR_W;
+    int h = vpTv ? HW_TV_H : SCR_H;
+    *vpW = x2 - x1 + 1;
+    *vpH = y2 - y1 + 1;
+    return x1 <= 0 && y1 <= 0 && x2 >= w - 1 && y2 >= h - 1;
+}
+
+/* |x| / w <= 1 + 2 * guard / vpW, and the same in y, without dividing. */
+static BOOL side_guard_vtx(const CVtx *c, s64 vpW, s64 vpH) {
+    s64 w = c->pos[3], x = c->pos[0], y = c->pos[1];
+    if (w <= 0) return FALSE;
+    if (x < 0) x = -x;
+    if (y < 0) y = -y;
+    return x * vpW <= w * (vpW + 2 * GX_SIDE_GUARD) && y * vpH <= w * (vpH + 2 * GX_SIDE_GUARD);
+}
+
+/* planes: the outcode bits of the polygon's vertices. */
+static BOOL side_guard_ok(BOOL vpTv, int x1, int y1, int x2, int y2, int planes) {
+    s64 vpW, vpH;
+    if (!hw_guard_band || hw_accel == NULL) return FALSE;
+    if (planes & 0x30) return FALSE; /* the near or far plane */
+    return side_guard_full(vpTv, x1, y1, x2, y2, &vpW, &vpH);
+}
+
+/* The top and bottom the cut would have left, for the manual translucent sort (SortCmp). */
+static void side_guard_extent(BOOL vpTv, int *ymin, int *ymax) {
+    int bottom = (vpTv ? HW_TV_H * hw_tv_scale : SCR_H) - 1;
+    if (*ymin < 0) *ymin = 0;
+    if (*ymax > bottom) *ymax = bottom;
+}
+
 static void emit_polygon(const CVtx *const *in, int n, BOOL strip) {
     PolyList *pl = sLists[gx.build];
     u32 attr = gx.polyAttr;
@@ -1144,7 +1187,7 @@ static void emit_polygon(const CVtx *const *in, int n, BOOL strip) {
     SVtx *sv;
     Poly *pp;
     double area = 0.0;
-    BOOL front, prevOk = gx.stripPrevOk;
+    BOOL front, prevOk = gx.stripPrevOk, clipped = FALSE;
     int i, cnt, ocAnd = 0x3F, ocOr = 0, cost, xmin, xmax, ymin, ymax;
     s32 wmin;
 
@@ -1179,10 +1222,24 @@ static void emit_polygon(const CVtx *const *in, int n, BOOL strip) {
 
     cnt = n;
     if (ocOr) {
-        for (i = 0; i < n; i++) cv_copy(&buf[i], in[i]);
-        cnt = clip_polygon(buf, n, ocOr);
-        if (cnt < 3) { note_reject(4, in, n, attr); return; }
-        if (cnt > POLY_VTX_MAX) cnt = POLY_VTX_MAX;
+        BOOL vpTv = gx.tvVp;
+        int x1 = vpTv ? gx.tvX1 : gx.vpX1, y1 = vpTv ? gx.tvY1 : gx.vpY1;
+        int x2 = vpTv ? gx.tvX2 : gx.vpX2, y2 = vpTv ? gx.tvY2 : gx.vpY2;
+        s64 vpW, vpH;
+        BOOL guard = side_guard_ok(vpTv, x1, y1, x2, y2, ocOr);
+        if (guard) {
+            side_guard_full(vpTv, x1, y1, x2, y2, &vpW, &vpH);
+            for (i = 0; i < n; i++) {
+                if (!side_guard_vtx(in[i], vpW, vpH)) { guard = FALSE; break; }
+            }
+        }
+        if (!guard) {
+            for (i = 0; i < n; i++) cv_copy(&buf[i], in[i]);
+            cnt = clip_polygon(buf, n, ocOr);
+            if (cnt < 3) { note_reject(4, in, n, attr); return; }
+            if (cnt > POLY_VTX_MAX) cnt = POLY_VTX_MAX;
+            clipped = TRUE;
+        }
     }
 
     cost = (strip && prevOk && !ocOr) ? (gx.primType == 2 ? 1 : 2) : cnt;
@@ -1197,7 +1254,7 @@ static void emit_polygon(const CVtx *const *in, int n, BOOL strip) {
     wmin = 0x7FFFFFFF;
     if (!hw_accel) pl->subOk = FALSE;
     for (i = 0; i < cnt; i++) {
-        project(ocOr ? &buf[i] : in[i], &sv[i], pl->subOk ? pl->sub[pl->nvtx + i] : NULL);
+        project(clipped ? &buf[i] : in[i], &sv[i], pl->subOk ? pl->sub[pl->nvtx + i] : NULL);
         if (sv[i].x < xmin) xmin = sv[i].x;
         if (sv[i].x > xmax) xmax = sv[i].x;
         if (sv[i].y < ymin) ymin = sv[i].y;
@@ -1218,6 +1275,7 @@ static void emit_polygon(const CVtx *const *in, int n, BOOL strip) {
     pp->nv = (u8)cnt;
     pp->front = (u8)front;
     pp->tvVp = (u8)(gx.tvVp ? hw_tv_scale : 0);
+    if (ocOr && !clipped) side_guard_extent(gx.tvVp, &ymin, &ymax);
     pp->ymin = (s16)(ymin < -1000 ? -1000 : ymin);
     pp->ymax = (s16)(ymax > 1000 ? 1000 : ymax);
     pl->nvtx += cnt;
@@ -5369,7 +5427,7 @@ static void ip_emit(PolyList *pl, const IpSrc *s, const CVtx *v, const CVtx *pv)
     SVtx *sv;
     Poly *pp;
     double area = 0.0;
-    BOOL front;
+    BOOL front, clipped = FALSE;
     int i, n = s->n, cnt, ocAnd = 0x3F, ocOr = 0, xmin, xmax, ymin, ymax;
     s32 wmin;
     if (pl->npoly >= POLY_MAX) return;
@@ -5393,9 +5451,20 @@ static void ip_emit(PolyList *pl, const IpSrc *s, const CVtx *v, const CVtx *pv)
     for (i = 0; i < n; i++) cv_copy(&buf[i], &v[i]);
     cnt = n;
     if (ocOr) {
-        cnt = clip_polygon(buf, n, ocOr);
-        if (cnt < 3) return;
-        if (cnt > POLY_VTX_MAX) cnt = POLY_VTX_MAX;
+        s64 vpW, vpH; /* as emit_polygon, or frames in between would be cut differently */
+        BOOL guard = side_guard_ok(s->vpTv, s->vp[0], s->vp[1], s->vp[2], s->vp[3], ocOr);
+        if (guard) {
+            side_guard_full(s->vpTv, s->vp[0], s->vp[1], s->vp[2], s->vp[3], &vpW, &vpH);
+            for (i = 0; i < n; i++) {
+                if (!side_guard_vtx(&buf[i], vpW, vpH)) { guard = FALSE; break; }
+            }
+        }
+        if (!guard) {
+            cnt = clip_polygon(buf, n, ocOr);
+            if (cnt < 3) return;
+            if (cnt > POLY_VTX_MAX) cnt = POLY_VTX_MAX;
+            clipped = TRUE;
+        }
     }
     if (pl->nvtx + cnt > GPU3D_VTX_MAX) return;
     sv = &pl->vtx[pl->nvtx];
@@ -5412,7 +5481,7 @@ static void ip_emit(PolyList *pl, const IpSrc *s, const CVtx *v, const CVtx *pv)
             o[1] = pl->sub[pl->nvtx + i][1];
             if (pv) {
                 BOOL ok = TRUE;
-                if (ocOr) ok = ip_prev_point(v, pv, n, &buf[i], &pc);
+                if (clipped) ok = ip_prev_point(v, pv, n, &buf[i], &pc);
                 else cv_copy(&pc, &pv[i]);
                 if (ok && pc.pos[3] > 0) {
                     float q[2];
@@ -5437,6 +5506,7 @@ static void ip_emit(PolyList *pl, const IpSrc *s, const CVtx *v, const CVtx *pv)
     pp->nv = (u8)cnt;
     pp->front = (u8)front;
     pp->tvVp = s->tvVp;
+    if (ocOr && !clipped) side_guard_extent(s->vpTv, &ymin, &ymax);
     pp->ymin = (s16)(ymin < -1000 ? -1000 : ymin);
     pp->ymax = (s16)(ymax > 1000 ? 1000 : ymax);
     pl->nvtx += cnt;

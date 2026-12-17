@@ -56,6 +56,7 @@ typedef struct PortConfig {
     PortBindings bind;
 #ifdef PORT_PC
     BOOL dsRounding;       /* the DS's matrix rounding and whole-pixel vertices, not finer (ds_rounding=1) */
+    BOOL guardBand;        /* the renderer cuts the frame's sides, not the engine (guard_band=1) */
     int frameRate;         /* hardware renderer: frames shown a second, the 3D interpolated between the
                             * game's (frame_rate=): 0 the game's own, PORT_FRAMERATE_DISPLAY the display's */
     int aspect;            /* tv layout: PORT_ASPECT_* (aspect = 4:3, 16:9, 21:9 or auto) */

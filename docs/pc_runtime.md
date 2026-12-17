@@ -128,6 +128,14 @@ beside the DS's fixed-point ones and lets vertices fall between pixels, which re
 of slow camera moves (`hw_precise_geom`). The game still reads the DS's values. `ds_rounding = 1`
 turns this off.
 
+**Guard band.** A polygon cut at the sides of the view is drawn as a fan of triangles, which maps
+the texture of a quad whose corners are not in one plane differently from the DS's scanlines. The
+cut moves with the camera, so ground at the edge of the frame warps while it moves. A hardware
+renderer cuts at the frame's edges anyway, so by default the sides are left to it
+(`hw_guard_band`), as the Dreamcast leaves them to the PowerVR. Still cut by the engine: the near
+and far planes, a viewport smaller than the frame, and polygons more than 2048 viewport pixels
+outside. The software renderer always cuts. `guard_band = 0` turns this off.
+
 **Texture filter.** `texture_filter = 1` filters only textures that the DS repeats in S or T, which
 are floors, walls and ground. Sprites, portraits and text drawn as 3D are clamped and stay sharp.
 The Dreamcast uses the same rule. `2` filters every 3D texture.

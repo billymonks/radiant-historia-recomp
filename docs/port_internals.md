@@ -90,6 +90,7 @@ scripted run's save and state stay in the working directory.
 | `linear` | 0/1 | Smooth (bilinear) scaling of the picture to the window |
 | `texture_filter` | 0/1/2 | Bilinear filtering of the 3D textures: 0 off, 1 the world's repeating ones (default), as the Dreamcast build does, 2 every 3D texture (`hw_tex_filter`, [pc_runtime.md](pc_runtime.md)) |
 | `ds_rounding` | 0/1 | 3D geometry rounded as the DS rounds it (matrices in 4.12, vertices on whole pixels); 0, the default: finer, so slow camera moves glide (`hw_precise_geom`, [pc_runtime.md](pc_runtime.md)) |
+| `guard_band` | 0/1 | Hardware renderer: 1, the default, leaves the cut at the frame's sides to the renderer, so ground at the edges keeps still; 0 cuts as the DS does (`hw_guard_band`, [pc_runtime.md](pc_runtime.md)) |
 | `frame_rate` | `0`, `60`, `120`, `144`... or `display` | Hardware renderer: frames shown a second, the 3D interpolated between the game's 30 (`display`: the display's refresh rate; 0: the game's own; the launcher's default is `display`, a scripted run's 0; with `vsync`, at most the display's rate). See [pc_runtime.md](pc_runtime.md#frame-rate) |
 | `renderer` | `opengl`, `vulkan`, `direct3d`, `software` | What draws the 3D: OpenGL 3.3 (default), Vulkan 1.3, Direct3D 11 (Windows; feature level 10.0 or more) or the processor alone. One that cannot start gives way to the next of OpenGL, Direct3D and Vulkan, then to software |
 | `show_fps` | 0/1 | The pictures shown a second and the time each takes, at the top right while playing |

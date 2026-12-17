@@ -1175,6 +1175,7 @@ int main(int argc, char **argv)
         /* the hardware renderer draws the tv screen's 2D at 320x240 and its 3D at its own scale */
         hw_tv_scale = GlGpu_Active() == PORT_RENDERER_HARDWARE ? 1 : Port_GetTvScale();
         hw_precise_geom = !Port_GetConfig()->dsRounding; /* from the next geometry command on */
+        hw_guard_band = Port_GetConfig()->guardBand;
         /* --frame-rate: keep the lists, and draw a frame in between before each present */
         hw_interp = GlGpu_Active() == PORT_RENDERER_HARDWARE && (Port_GetConfig()->frameRate != 0 || GlGpu_Motion());
         /* FSR 3 and 4 need motion; without a frame rate set, no pictures in between (hw.h) */

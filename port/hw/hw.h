@@ -235,6 +235,9 @@ extern int hw_precise_geom;
  * unrounded. When the geometry engine loads or multiplies a matrix that is this one rounded, the
  * precise copy takes the unrounded one. Called by port/rt/natives_lib.c. */
 void hw_mtx_lookat(const s32 eye[3], const s32 up[3], const s32 target[3]);
+/* Nonzero (the default): a hardware renderer cuts the frame's sides, not the geometry engine
+ * (gpu3d.c, GX_SIDE_GUARD), as GPU3D_SIDES_BY_RENDERER does on the Dreamcast. */
+extern int hw_guard_band;
 /* Frame interpolation (rh_pc --frame-rate, hardware renderers only). Nonzero: the geometry
  * engine keeps each list's polygons and finds them again in the next list, and
  * gpu3d_interp_present draws frames between the two (HwAccel.render3d_ip). The game sees no

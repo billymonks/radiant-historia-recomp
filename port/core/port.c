@@ -86,6 +86,7 @@ void Port_DefaultConfig(PortConfig *cfg) {
     cfg->volume = cfg->musicVolume = cfg->sfxVolume = 100;
 #ifdef PORT_PC
     cfg->stateSlot = 1;
+    cfg->guardBand = TRUE;
     cfg->autosave = TRUE;
     cfg->autosaveMax = PORT_AUTOSAVE_DEFAULT;
 #endif
@@ -320,6 +321,11 @@ static int ApplySetting(PortConfig *cfg, const char *key, const char *value) {
         cfg->dsRounding = ParseBool(value);
         return 2;
     }
+    if (strcmp(key, "guard_band") == 0 || strcmp(key, "guard-band") == 0) {
+        if (value == NULL) return 0;
+        cfg->guardBand = ParseBool(value);
+        return 2;
+    }
     if (strcmp(key, "frame_rate") == 0 || strcmp(key, "frame-rate") == 0) {
         int n;
         if (value == NULL) return 0;
@@ -523,6 +529,7 @@ static int ConfigLines(const PortConfig *cfg, char lines[][160], int max) {
     LINE("texture_filter = %d", cfg->textureFilter);
 #ifdef PORT_PC
     LINE("ds_rounding = %d", cfg->dsRounding ? 1 : 0);
+    LINE("guard_band = %d", cfg->guardBand ? 1 : 0);
     if (cfg->frameRate == PORT_FRAMERATE_DISPLAY) LINE("frame_rate = display");
     else LINE("frame_rate = %d", cfg->frameRate);
     LINE("aspect = %s", cfg->aspect == PORT_ASPECT_16_9 ? "16:9" : cfg->aspect == PORT_ASPECT_21_9 ? "21:9" : cfg->aspect == PORT_ASPECT_AUTO ? "auto" : "4:3");
