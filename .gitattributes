@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Run inside the Dreamcast toolchain and Flycast containers (Linux)
+port/dc/*.sh text eol=lf
+port/dc/Makefile text eol=lf
+port/dc/docker/**/Dockerfile text eol=lf
+tools/dc_measure/*.sh text eol=lf

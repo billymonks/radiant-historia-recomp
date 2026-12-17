@@ -1,0 +1,359 @@
+# Where the translated game code asks the port's tv layer (port/tv) what to do
+# (tools/recomp/recomp.py, port/translate). Addresses are the game's (USA), as the player's
+# ROM has them; the port's code, not the game's, does the work.
+#
+#   hook ADDR            at the entry of the function at ADDR
+#   patch ADDR [EXIT...] at the instruction at ADDR; the layer may go on at an EXIT
+#
+# Each address is in one part's table (port/tv/*.c), which says what is done there and
+# whether only in the tv layout or in every layout. The layer goes on with the game's own
+# code unless it says otherwise.
+
+# ---- vram (port/tv/vram.c) ----
+patch 0210EE84  # loads: a new texture block's place told to the port (the Dreamcast)
+patch 0210EEE8
+patch 0210EFB0  # loads: a new palette block's place told to the port
+patch 0210F014
+
+# ---- battle (port/tv/battle.c) ----
+hook 02107860  # the sprite renderer's cull of a cell: to the tv screen, not the DS's
+hook 0211D7A4  # battle and field: world projection sent 1.25 times wider and taller
+patch 020F1198 020F18B4 020F11BC  # battle and field: models (a field's signboards too) culled to the tv screen
+patch 020F39F0 020F3A0C 020F3A1C  # battle: the enemies and sprite effects culled to the tv screen, not the DS's
+patch 021179DC  # battle, field, world map and menus: 2D camera of list C, the tv screen and viewport
+
+# ---- field (port/tv/field.c) ----
+hook 02042634  # field: draw task (bars, Y and R icons, X >>, fades, pictures) on the tv screen, the area name plate after it
+patch 0204266C  # field draw task: the area-change fade over the whole tv screen
+patch 02042670
+patch 02042880  # field draw task: letterbox bars across the tv screen at its top and bottom edges
+patch 020428A0
+patch 02042940  # field draw task: X >> in the top right corner
+patch 02042944
+patch 02042964  # field draw task: the fade over the whole tv screen
+patch 02042968
+patch 020429BC  # field draw task: black around a full-screen event picture
+patch 02042AC4  # field draw task: the round Y and R icons in the bottom right corner
+patch 02042AC8
+patch 02042B38
+patch 02042B3C
+patch 02042C08
+patch 02042C0C
+patch 02042C80
+patch 02042C84
+patch 0204375C  # field draw task: the area name plate drawn last
+patch 020437DC  # field draw task: the colour fade over the whole tv screen, then the plate
+patch 020437E0
+patch 02046314  # field event on both screens: bars across the tv screen
+patch 02046334
+patch 0204634C  # field event on both screens: the fade over the tv screen, the White Chronicle's description
+patch 02046350 02046354
+patch 02046420  # field event on both screens: X >> in the top right corner, the White Chronicle's chart
+patch 02046424
+patch 02046430 02046434
+patch 02056B88  # field: CAMP and script plates placed on the tv screen
+patch 02056B8C
+patch 02056520  # field: choice menu rows at the bottom right
+patch 02056524
+patch 0203F088  # field: speech balloon at the top of the tv screen, a list's frame in the middle
+patch 0203F08C
+patch 0203F85C
+patch 0203F890
+patch 0203F940
+patch 0203F958
+patch 0203F9CC
+patch 0203FAAC
+patch 020EC844  # field: portraits in the bottom corners; camp: the member's portrait; chapter card: its picture
+patch 020ED780 020ED798 020ED7B4  # field and event objects (characters): culled to the tv screen
+hook 020EA64C  # field event on both screens: the sprites move with the tv camera, culled to the tv screen
+patch 020EA704 020EA720 020EA724
+patch 020EA78C
+patch 020EA7CC
+
+# ---- places (port/tv/places.c) ----
+hook 020A3730  # world map: its texture set loaded with the field action icon's R badge, for R MAP
+patch 020A3740  # (the set's entries: room for the badge's two)
+patch 020A547C  # field: the event skip's loading screen black over the whole tv screen
+patch 020A5480
+patch 020A5518
+patch 020A551C
+patch 020A5534
+patch 020A5538
+patch 020A554C
+patch 020A5550
+patch 020A5828  # field: Skip in the bottom right corner of the event skip's loading screen
+patch 020A582C
+hook 020A6020  # world map: the map darkened under the overview (R held)
+patch 020A7270 020A7294  # world map: ocean tiles culled to the tv screen, the grid drawn out to its edges
+patch 020A73C0  # world map: HUD (name plate, CAMP, SAVE) placed on the tv screen, and an R MAP button after SAVE
+patch 020A73C4
+hook 020A8064  # intro: the text lines lower (the book goes up with the projection); title: list C's scene models drawn again
+hook 020A80D4  # title: list C's scene models not drawn (list C-alt's frame covers it)
+hook 020A80D8  # title: list C-alt's frames counted (list C's are covered once it has drawn the title), the pan
+hook 020BAFE8  # chapter card: one page over the tv screen
+patch 020BB01C 020BB020  # chapter card: the other sheet not drawn, the brackets moved down
+patch 020BB028
+patch 020BB02C
+hook 020BE0EC  # world map: clouds culled to the tv screen
+patch 020BE0FC
+patch 020BE114
+hook 020C3DF4  # logos, title: full-screen quads cover the tv screen; the logos' other screen not drawn
+patch 020C3F78
+patch 020C3F7C
+
+# ---- dual (port/tv/dual.c) ----
+# an event on both DS screens, the White Chronicle's chart
+hook 02108214  # field event on both screens: one camera for both frames, following the speaker or wide; title: the pan up the tower
+hook 0209E688  # Historia: the list's rows (White Chronicle / Return) against the tv's right edge
+patch 020A2550 020A2554  # Historia's description: the opening window not drawn (the other list's covers the tv screen)
+patch 0209EDAC 0209EDB0  # ... the parchment along the bottom edge, not the DS frame
+patch 020A1080  # ... the chapter plate, the title bar and a finished quest's mark in the panel
+patch 020A1194
+patch 020A1210
+patch 0208B134  # the camp's Story page: the same
+patch 0208B138 0208B13C
+patch 0208C4CC
+patch 0208C5E0
+patch 0208C65C
+patch 020A2590 020A2594  # Historia's chart: the windows over the whole tv screen
+patch 020A25BC 020A25C0
+patch 0209EE1C 0209EE20  # ... the parchment down to the panel, not the DS frame
+patch 0209EE4C  # ... the chart up as far as the pointer's row needs
+patch 0209F780  # ... the pointer with it
+patch 0209F79C  # ... the A and Y plates, the scroll arrows, the back button and the counter at the tv's edges
+patch 0209F7B4
+patch 0209F820 0209F824
+patch 0209F870
+patch 0209F8C8
+patch 0209F918
+patch 0209F958
+patch 0209F9A0
+patch 0209F9FC
+patch 0209FA50
+patch 0209FAA8
+patch 0209FAF0  # ... every column that reaches the tv screen, culled to it and to the panel
+patch 0209FC48 0209FC4C
+patch 0209FCA4 0209FCB4
+patch 0209FD14 0209FD24
+patch 0209FD84 0209FD94
+patch 0209FDE4 0209FDF4
+patch 0209FE34 0209FE44
+patch 0209FE80 0209FE90
+patch 0209FECC 0209FEDC
+patch 0209FF44 0209FF54
+patch 0209FF80 0209FF90
+patch 0209FFBC 0209FFCC
+patch 020A0004 020A0014
+patch 020A0020 020A0024
+patch 020A01D4 020A01FC
+patch 020A0200 020A0204
+patch 020A0264 020A028C
+patch 020A0290 020A0294
+patch 020A02F4 020A031C
+patch 020A0320 020A0324
+patch 0208B160 0208B164  # the camp's chart: the same
+patch 0208B18C
+patch 0208B484
+patch 0208B49C
+patch 0208B4FC 0208B500
+patch 0208B54C
+patch 0208B5A4
+patch 0208B5F4
+patch 0208B634
+patch 0208B67C
+patch 0208B6D8
+patch 0208B72C
+patch 0208B784
+patch 0208B7CC
+patch 0208B920 0208B924
+patch 0208B97C 0208B98C
+patch 0208B9DC 0208B9EC
+patch 0208BA34 0208BA44
+patch 0208BA8C 0208BA9C
+patch 0208BADC 0208BAEC
+patch 0208BB28 0208BB38
+patch 0208BB74 0208BB84
+patch 0208BBEC 0208BBFC
+patch 0208BC28 0208BC38
+patch 0208BC48 0208BC58
+patch 0208BCB8 0208BCC8
+patch 0208BCD4 0208BCD8
+patch 0208BE88 0208BEB0
+patch 0208BEB4 0208BEB8
+patch 0208BF18 0208BF40
+patch 0208BF44 0208BF48
+patch 0208BFA8 0208BFD0
+patch 0208BFD4 0208BFD8
+
+# ---- system (port/tv/system.c) ----
+hook 020A80DC  # logos: after the reset chord, the backup check and the title alone, without the logos and the intro
+patch 0200BB5C  # sound effects: a read of the sound archive made once the disc has it, the music served meanwhile (the Dreamcast)
+patch 02010C14 02010C18  # every read of the card: its pieces read once the disc has them, the card thread asleep meanwhile (the Dreamcast)
+patch 02042354 0204236C  # field: the walking mode takes a walk from the stick pushed part of the way, as from B held
+patch 02078208 020782D8  # field: the player moved by the analog stick (any angle, walk or run by how far it is pushed)
+patch 021090D8  # the frame's end, no music playing: the main loop waits while the port makes a load's textures (the Dreamcast)
+patch 021090EC  # the frame's end: the same, after the music is served
+patch 021091F4 02109200  # loads: the music server from the heap's calls an eighth of a frame apart, not at every call
+patch 0210A474  # loads: a piece of Data.bin read once the disc has it, the music served meanwhile (the Dreamcast)
+
+# ---- menus (port/tv/menus.c) ----
+# the camp menu, save / load, the shop, the battle result
+hook 02083078  # camp: the top screen's draw task (the White Chronicle's page, nothing while not dual 3D)
+hook 02083580  # camp: the bottom screen's draw task, its panels moved together
+hook 02084A70  # camp: the top screen's background over the tv screen, the bottom screen's not drawn
+hook 0208C8B8  # camp: the header from the tv's top left corner
+hook 0208CB1C  # camp: the quest box at the bottom left
+hook 0208CBCC  # camp: the help box by its page's panels
+hook 0208CE74  # camp: the close button in the top right corner
+hook 0208CEF8  # camp: gold under the party
+hook 0208DEA4  # camp: OK / Use / Remove by their page's panels
+hook 0208FA4C  # camp: the member's stats by their page's panels
+patch 020830EC  # camp: the top strip across the tv screen
+patch 02084B38 02084B3C  # camp: the background's quads stretched, its tile drawn after
+patch 0208C984  # camp: the header's bars to the tv's right edge
+patch 0208CAAC
+patch 0208CB78  # camp: the quest box narrower
+patch 0208CC4C 0208CC50  # camp: the help box's heading, narrower or not drawn
+patch 0208CC54 0208CC58
+patch 0208CC5C 0208CC60
+patch 0208CCAC  # camp: the help box narrower
+patch 02083604  # camp: the bottom strip and the side cursor not shown
+patch 0208360C
+patch 02083680  # camp: the top page's buttons, party and gold panel in their tv places
+patch 020836F4
+patch 02083734
+patch 020837A0
+patch 02083AE8  # camp: the item's and the skill's box a little higher
+patch 02083D48
+patch 020840E0  # camp: the equipment list's OK in the OK's tv place
+patch 020840E4
+hook 0209A8D0  # battle result: the FOUND page at the top
+patch 0209A658  # battle result: the EXP page's quads with their panels, its background over the tv screen
+patch 0209A694
+patch 0209A698
+patch 0209A6C4  # battle result: a character's numbers and gauge with its panel
+patch 0209A8AC
+patch 0209A9E0  # battle result: the FOUND window's empty rows cut out
+patch 0209AA1C
+patch 0209AA20
+patch 0209AA2C  # battle result: the item rows, the scroll bar and the counters
+patch 0209AB04  # battle result: the scroll bar as short as the window
+patch 020EAD2C 020EAD48 020EAD58  # battle: the sprites culled to the tv screen
+patch 020EB0A4  # battle result: the party's sprites by their EXP panels
+hook 020AEDC0  # shop: the picture over the tv screen, the header across it
+hook 020AF170  # shop: the message window at the bottom
+hook 020AF2DC  # shop: the member's six stats under the list
+hook 020B0B78  # shop: the equipped frame under the list
+hook 020B0CA0  # shop: the dimmer over the tv screen
+hook 020B0E08  # shop: the money and the back button, without the bottom screen's background
+hook 020B10F0  # shop: the menu's rows at the right edge
+hook 020B1254  # shop: the item's details with the list, OK beside it
+hook 020B1790  # shop: the item list at the left
+patch 020AEE04 020AEE08 020AF168  # shop: the picture against the right edge, the curtain to the left
+patch 020AEE40  # shop: the header to the tv's right edge
+patch 020AEEA4
+patch 020AEF0C
+patch 020AEFFC
+patch 020AF068
+patch 020AF164
+patch 020AF348 020AF34C  # shop: the stats without the level, HP and MP rows
+patch 020AF398 020AF39C
+patch 020AF3D8 020AF3DC
+patch 020AF418 020AF41C
+patch 020AF454 020AF458
+patch 020AF4A4 020AF4A8
+patch 020AF4E0 020AF4E4
+patch 020AF520 020AF524
+patch 020AF55C 020AF560
+patch 020AF9F4 020AFE74
+patch 020B0DD8  # shop: the member's name plate in the list's top row
+patch 020B0E28 020B0F80 020B0FF0  # shop: the bottom screen's background, strips and tab not drawn
+patch 020B157C  # shop: the details' OK beside the list
+patch 020B1654
+patch 020B36C0  # shop: the quantity window's bars to the tv's right edge
+patch 020CD100  # save / load: the page's parts in their tv places, the background and dimmer over the tv screen
+patch 020CD284
+patch 020CD288
+patch 020CD790
+patch 020CD904
+patch 020CD908
+patch 020CD92C  # save / load: the rows' text and numbers with their rows
+patch 020CD930
+patch 020CD9D8
+patch 020CD9DC
+
+# ---- battle_hud (port/tv/battle_hud.c) ----
+# battle: the HUD, its text and the turn order on the tv screen
+hook 020C0660  # combo gauge in the top right corner
+hook 020F5150  # turn order: this frame's screen and Active slot
+patch 02098028  # tutorial page and Yes/No: the dimmer over the tv screen
+patch 0209802C
+patch 02098040  # Yes/No buttons at the right
+patch 020980C4
+patch 020980C8  # each button cut out of the turn order
+patch 020980DC
+patch 020980F0  # tutorial page and question left of the turn order
+patch 0209818C
+patch 020981A8
+patch 020981AC
+patch 020981D4
+patch 020981D8
+patch 020A90C8  # text canvases: battle HUD text follows its window; field, world map and menu text its own
+patch 020D28F4  # the panel the battle comes up from under over the tv screen; the turn order hidden after a talk
+patch 020D28F8
+patch 020D2978  # enemy name and HP bar along the bottom
+patch 020D297C
+patch 020D2A18  # SKIP beside the tabs
+patch 020D2A1C
+patch 020DFA80  # party panels in a row along the bottom
+patch 020DFA84
+patch 020DFA9C  # command menu, chosen command and their buttons in the top left corner
+patch 020DFAA0
+patch 020DFAEC  # Y AUTO BATTLE beside the tabs
+patch 020DFAF0
+patch 020DFB48
+patch 020DFB4C
+patch 020DFB64  # X HELP beside the tabs
+patch 020DFB68
+patch 020DFB74
+patch 020DFB78
+patch 020DFBB4
+patch 020DFBB8
+patch 020DFBD0
+patch 020DFBD4
+patch 020DFC1C
+patch 020DFC20
+patch 020DFC38
+patch 020DFC3C
+patch 020DFC40
+patch 020DFC44
+patch 020DFCF8  # dimmers over the tv screen, the turn order darkened with them
+patch 020DFCFC
+patch 020DFD10
+patch 020DFD14
+patch 020DFD58  # skill help box over the panel row
+patch 020DFD5C
+patch 020DFDDC
+patch 020DFDE0
+patch 020DFDEC
+patch 020DFDF0
+patch 020DFE2C
+patch 020DFE30
+patch 020DFE48
+patch 020DFE4C
+patch 020DFE5C
+patch 020DFE64
+patch 020DFE90
+patch 020DFE94
+patch 020DFEAC
+patch 020DFEB0
+patch 020DFEEC  # question left of the turn order
+patch 020DFEF0
+patch 020DFF34
+patch 020DFF38
+patch 020DFF48
+patch 020DFF4C
+patch 020F525C 020F5260  # turn order: each sprite's entry made at its tv place; none in the field
+patch 020F5260
+patch 0210784C 02107850 02107858  # sub screen OAM: applied once; in the field left with every entry off
+patch 02107858  # sub screen OAM: the turn order dimmed and cut, rows below the DS screen off

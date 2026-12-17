@@ -1,0 +1,4 @@
+ninja
+requests
+capstone
+Pillow

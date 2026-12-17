@@ -1,0 +1,24 @@
+Radiant Historia recomp includes or ships the software below. The licenses are in this folder.
+
+Radiant Historia recomp       recomp.txt
+  https://github.com/billymonks/radiant-historia-recomp
+
+SDL2 (SDL2.dll)               SDL2.txt
+  https://www.libsdl.org/
+
+Dear ImGui (in rh_pc.exe)     imgui.txt
+  https://github.com/ocornut/imgui
+
+AMD FidelityFX Super Resolution 1 (in rh_pc.exe)     fsr1.txt
+  https://github.com/GPUOpen-Effects/FidelityFX-FSR
+
+AMD FidelityFX API (headers used by rh_pc.exe, and the amd_fidelityfx_*.dll files, if present)
+                              fidelityfx_api.md
+  https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+
+TinyCC (game_build\tcc)       tinycc.txt
+  An unmodified copy, under the GNU Lesser General Public License, version 2.1 or later.
+  You may replace it with your own build.
+  https://bellard.org/tcc/
+  Source code: tcc-0.9.27.tar.bz2 in this folder, from
+  https://download.savannah.gnu.org/releases/tinycc/

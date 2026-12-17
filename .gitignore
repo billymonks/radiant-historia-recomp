@@ -1,0 +1,20 @@
+# Never commit copyrighted game data
+*.nds
+*.srl
+*.sav
+*.state
+/cover.png
+
+# Generated (translated from the user's own ROM, built output)
+/build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
