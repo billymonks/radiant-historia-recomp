@@ -47,9 +47,7 @@ VK_API_DEVICE(VK_API_DEFINE)
 VkCoreInfo gVk;
 
 #define SLOTS 2
-/* Buffers the 3D picture is read back through without waiting (Vk_ImgReadAsync). Three, so the
- * picture collected is two frames old and the work that filled it is finished: with one frame
- * its fence still belongs to a submission the display gates. */
+/* Buffers Vk_ImgReadAsync reads the 3D picture back through. */
 #define READ_BUFS 3
 #define ARENA_BYTES (8u << 20)
 #define ARENA_MAX 32
@@ -79,6 +77,7 @@ typedef struct Slot {
     VkCommandBuffer cmd;
     VkFence fence;
     BOOL submitted;
+    u32 seq;          /* submissions made from this slot, to tell one from the next */
     VkSemaphore acq, done;
     ArenaBuf arena[ARENA_MAX];
     int narena, curArena;
@@ -114,6 +113,7 @@ static struct {
     int rw, rh;
     u32 imgIndex;
     BOOL acqWait;      /* the acquired image's semaphore has not been waited for yet */
+    VkFence acqFence;  /* waited on so the frame paces at the acquire (Vk_FrameBegin) */
     VkSemaphore acqSem;
     BOOL inFrame;
     VkPhysicalDeviceMemoryProperties memProps;
@@ -127,6 +127,7 @@ static struct {
     u8 *aPtr[READ_BUFS];
     VkDeviceSize aSize[READ_BUFS];
     int aW[READ_BUFS], aH[READ_BUFS], aSlot[READ_BUFS];
+    u32 aSeq[READ_BUFS];
     BOOL aFull[READ_BUFS];
     int aCur;
     VkDescriptorSetLayout setLayout[2][MAX_TEX + 1];
@@ -357,7 +358,10 @@ static void Submit(VkSemaphore done) {
     }
     r = vkQueueSubmit(gVk.queue, 1, &si, s->fence);
     if (r != VK_SUCCESS) Port_Log("Vulkan: submit: error %d\n", (int)r);
-    else s->submitted = TRUE;
+    else {
+        s->submitted = TRUE;
+        s->seq++;
+    }
     for (i = 0; i < s->pend.n; i++) DeferAdd(&s->sub, s->pend.v[i]);
     s->pend.n = 0;
     S.open = FALSE;
@@ -629,25 +633,33 @@ static BOOL AsyncReserve(int i, VkDeviceSize n) {
     return TRUE;
 }
 
-/* Level 0's bytes without waiting for the graphics chip: records a copy of this frame's picture
- * and gives back the one recorded last frame, which the chip has long since finished. Waiting
- * here instead serialises the frame (vk_gpu.c, Read3d). NULL until a frame has gone by. */
+/* Level 0's bytes a frame or two old, without waiting. NULL until a copy is done. */
 const u8 *Vk_ImgReadAsync(VkImg *im) {
     DXR(Dx_ImgReadAsync(im))
     VkDeviceSize need = (VkDeviceSize)im->w * (VkDeviceSize)im->h * 4;
-    int cur = S.aCur, prev = (cur + READ_BUFS - 2) % READ_BUFS;
+    int cur = S.aCur, k;
     const u8 *out = NULL;
     if (!im->img || !AsyncReserve(cur, need)) return NULL;
+    Vk_End();
     Vk_ImgTo(im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     CopyOutTo(S.aBuf[cur], im->img, im->w, im->h);
     S.aFull[cur] = TRUE;
     S.aW[cur] = im->w;
     S.aH[cur] = im->h;
     S.aSlot[cur] = S.cur;
-    if (S.aFull[prev] && S.aW[prev] == im->w && S.aH[prev] == im->h) {
-        int sl = S.aSlot[prev];
-        if (S.slot[sl].submitted) vkWaitForFences(gVk.dev, 1, &S.slot[sl].fence, VK_TRUE, UINT64_MAX);
-        out = S.aPtr[prev];
+    /* On its own, so the fence covers the copy and not the present. */
+    Vk_Flush(FALSE);
+    S.aSeq[cur] = S.slot[S.aSlot[cur]].seq;
+    /* The newest copy that is done, never waiting. The caller keeps its picture if none is. */
+    for (k = 1; k < READ_BUFS; k++) {
+        int b = (cur + READ_BUFS - k) % READ_BUFS, sl;
+        if (!S.aFull[b] || S.aW[b] != im->w || S.aH[b] != im->h) continue;
+        sl = S.aSlot[b];
+        if (!S.slot[sl].submitted || S.slot[sl].seq != S.aSeq[b] ||
+            vkWaitForFences(gVk.dev, 1, &S.slot[sl].fence, VK_TRUE, 0) == VK_SUCCESS) {
+            out = S.aPtr[b];
+            break;
+        }
     }
     S.aCur = (cur + 1) % READ_BUFS;
     return out;
@@ -1119,7 +1131,13 @@ BOOL Vk_FrameBegin(void) {
         }
         Vk_Cmd();
         s = &S.slot[S.cur];
-        r = vkAcquireNextImageKHR(gVk.dev, S.swap, UINT64_MAX, s->acq, VK_NULL_HANDLE, &S.imgIndex);
+        /* A fence too: waiting for the display here paces the frame, instead of in the middle
+         * of it at the next Vk_Cmd. */
+        r = vkAcquireNextImageKHR(gVk.dev, S.swap, UINT64_MAX, s->acq, S.acqFence, &S.imgIndex);
+        if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
+            vkWaitForFences(gVk.dev, 1, &S.acqFence, VK_TRUE, UINT64_MAX);
+            vkResetFences(gVk.dev, 1, &S.acqFence);
+        }
         if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
             S.acqSem = s->acq;
             S.acqWait = TRUE;
@@ -1412,6 +1430,7 @@ BOOL Vk_Init(void *sdlWindow, BOOL vsync) {
     ai.commandPool = S.pool;
     ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     ai.commandBufferCount = 1;
+    if (vkCreateFence(gVk.dev, &fi, NULL, &S.acqFence) != VK_SUCCESS) goto fail;
     for (i = 0; i < SLOTS; i++) {
         if (vkAllocateCommandBuffers(gVk.dev, &ai, &S.slot[i].cmd) != VK_SUCCESS ||
             vkCreateFence(gVk.dev, &fi, NULL, &S.slot[i].fence) != VK_SUCCESS ||
@@ -1451,6 +1470,11 @@ void Vk_Shutdown(void) {
             if (s->fence) vkDestroyFence(gVk.dev, s->fence, NULL);
             if (s->acq) vkDestroySemaphore(gVk.dev, s->acq, NULL);
             if (s->done) vkDestroySemaphore(gVk.dev, s->done, NULL);
+        }
+        if (S.acqFence) vkDestroyFence(gVk.dev, S.acqFence, NULL);
+        for (i = 0; i < READ_BUFS; i++) {
+            if (S.aBuf[i]) vkDestroyBuffer(gVk.dev, S.aBuf[i], NULL);
+            if (S.aMem[i]) vkFreeMemory(gVk.dev, S.aMem[i], NULL);
         }
         if (S.readBuf) vkDestroyBuffer(gVk.dev, S.readBuf, NULL);
         if (S.readMem) vkFreeMemory(gVk.dev, S.readMem, NULL);
