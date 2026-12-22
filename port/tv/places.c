@@ -306,6 +306,17 @@ static const u8 g_places_rRows[][3] = {
     {30, 2, 10}, /* the bottom outline and the gold under it */
 };
 
+#ifdef RT_ROM_PATCHED
+/* R MAPA, for the Spanish art, from pieces of MENU, outlines included. {texel x, y, w, h, button x, y} */
+#define TEX_SET_MAP_SAVE_W (TEX_SET_MAP + TEX_SAVE * 0x18 + 8) /* 8 << this is SAVE's width */
+#define MAPA_GAP 18 /* GUARDAR is this much wider than SAVE */
+static const u8 g_places_mapaQuads[][6] = {
+    {0, 0, 22, 14, 0, 0}, {19, 0, 16, 4, 22, 0}, {16, 3, 1, 5, 22, 4}, {23, 6, 3, 5, 23, 4}, {16, 9, 4, 5, 22, 9},
+    {16, 3, 1, 5, 26, 4}, {21, 6, 5, 3, 27, 4}, {20, 3, 3, 3, 32, 4}, {21, 6, 8, 2, 27, 7}, {23, 6, 3, 5, 35, 4},
+    {26, 9, 4, 5, 26, 9}, {12, 9, 8, 5, 30, 9}, {17, 0, 2, 5, 38, 0}, {20, 5, 2, 9, 38, 5}, {40, 0, 5, 14, 40, 0},
+};
+
+#endif
 /* Draws R MAP after START SAVE (obj), with SAVE's offset (dx, dy) and the HUD's sprite at
  * sp. SAVE slides out by twice its width. That would leave R MAP on the tv screen, so it
  * slides a quarter further. */
@@ -313,20 +324,39 @@ static void places_map_button(Cpu *c, u32 obj, u32 sp, s32 dx, s32 dy)
 {
     u32 sets = GR32(TEX_SETS), i;
     s32 pressed, u0, u, v0, z, ox = (s32)GR32(obj + OBJ_X);
+#ifdef RT_ROM_PATCHED
+    BOOL mapa = GR32(TEX_SET_MAP_SAVE_W) == 4;
+#endif
     if (g_places_mapEntries == 0 || sets == 0 || GR32(GR32(sets) + 0x30) != g_places_mapEntries) return;
     pressed = TvWorld_Overview() ? 1 : 0;
     u0 = ox + (s32)GR32(obj + OBJ_OFF_X) + MAP_BTN_GAP;
     v0 = pressed + (s32)GR32(obj + OBJ_Y) + (s32)GR32(obj + OBJ_OFF_Y);
     z = (s32)GR32(obj + OBJ_Z) + (s32)GR32(obj + OBJ_OFF_Z);
     GW16(sp + SP_Z, z);
+#ifdef RT_ROM_PATCHED
+    if (mapa) {
+        u0 += MAPA_GAP;
+        dx += ox >> 2; /* it starts further right, so it slides further */
+    }
+#endif
     Tv_Push(dx + (ox >> 2), dy);
     places_bind(c, GR16(obj + OBJ_FLAGS), TEX_CAMP + (u32)pressed);
+#ifdef RT_ROM_PATCHED
+    for (i = 0; mapa && i < sizeof g_places_mapaQuads / sizeof g_places_mapaQuads[0]; i++) {
+        const u8 *q = g_places_mapaQuads[i];
+        places_sprite(c, sp, q[0], q[1], q[2], q[3], u0 + q[4], v0 + q[5], q[2], q[3]);
+    }
+    if (!mapa) {
+#endif
     u = u0;
     for (i = 0; i < sizeof g_places_mapQuads / sizeof g_places_mapQuads[0]; i++) {
         s32 w = g_places_mapQuads[i][1];
         places_sprite(c, sp, g_places_mapQuads[i][0], 0, w, MAP_BTN_H, u, v0, w, MAP_BTN_H);
         u += w;
     }
+#ifdef RT_ROM_PATCHED
+    }
+#endif
     tv_call(c, FN_TEX_BIND, TEX_R_BADGE + (u32)pressed);
     GW16(sp + SP_Z, z + 1);
     for (i = 0; i < sizeof g_places_rRows / sizeof g_places_rRows[0]; i++) {

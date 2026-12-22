@@ -61,6 +61,26 @@ RECOMP_ARGS := --direct game_data/io_sites.txt
 RECOMP_ALIAS := -fstrict-aliasing
 endif
 DEFINES  := -DRT_SMALL -DRT_ROM_STREAM -DRT_STATE_STREAM -DHW_TV_MAX_SCALE=1 -DGPU3D_VTX_MAX=6144 -DRT_TV_MEM_SIZE=0x2000 -DRT_ROM_BLOCKS=16 -DHW_GPU_EXTERNAL -DRT_SLICE=2048 -DRT_GOVERNOR -DRT_AUDIO_QUEUE=2200 -DSND_LAT_TARGET=768 -DSND_LAT_SPAN=1024 -DSND_LAT_SMOOTH=16384 -DRT_AUDIO_MIXER_MAX=3072 $(DIRECT_DEFINES) $(RT_DEFINES)
+# An image trimmed to its data, as a translation's patcher makes (rt/io.c). Never the USA dump.
+TRIMMED := $(shell python3 -c "import os;n=os.path.getsize('$(ROM)') if os.path.exists('$(ROM)') else 0;print('-DRT_ROM_TRIMMED' if n and (n & (n - 1)) else '')")
+ifneq ($(TRIMMED),)
+DEFINES  += $(TRIMMED)
+endif
+# Another image's own read-ahead table, named after its code (tools/dc_romnext.py --map, --code).
+ROM_CODE := $(shell python3 tools/dc_romnext.py --code $(ROM) 2>/dev/null)
+# The tv layer's code for the art of an image in game_data/variants.txt.
+ifneq ($(ROM_CODE),)
+ifneq ($(shell grep -s '^code $(ROM_CODE)' game_data/variants.txt),)
+DEFINES  += -DRT_ROM_PATCHED
+endif
+endif
+ROM_NEXT := $(wildcard port/rt/rom_next_$(ROM_CODE).h)
+ifneq ($(ROM_NEXT),)
+DEFINES  += -DRT_ROM_NEXT_FILE=\"$(notdir $(ROM_NEXT))\"
+else ifneq ($(TRIMMED),)
+$(warning no read-ahead table for this image (port/rt/rom_next_$(ROM_CODE).h): the disc loads \
+slower than it could. tools/dc_romnext.py --map writes one.)
+endif
 # XBOX_BUTTONS=1: camp (X) on Y and the sword (Y) on X, relabelled to match. 0: the DS's labels.
 XBOX_BUTTONS ?= 1
 # BOOT_MENU=1: both triggers at boot open the video mode menu, unless there is an rhdc_args.txt.
@@ -114,7 +134,8 @@ RT_OBJ     := $(patsubst %.c,$(OBJ)/%.o,$(RT_FIRST) $(filter-out $(RT_FIRST),$(R
 # Code order: start code, coverage list, other translated code, runtime. RH_RT_PAD places the
 # runtime in the 8 KB instruction cache. Found by trial with bench.sh; try other values if the
 # runtime grows.
-RH_RT_PAD  ?= 3488
+RT_PAD_9d32860dfee0574a := 5024# Spanish (Tales-Tra 1.1)
+RH_RT_PAD  ?= $(or $(RT_PAD_$(ROM_CODE)),3488)
 RT_PAD_STAMP := $(BUILD)/rt_pad.$(RH_RT_PAD).stamp
 $(RT_PAD_STAMP):
 	@mkdir -p $(dir $@)

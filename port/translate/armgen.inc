@@ -373,6 +373,9 @@ struct Globals {
     /* Hooks of the tv layer (armgen.py, HOST_HOOKS and PATCHES). PATCHES: (cpu, address) -> exits */
     std::unordered_set<Key> HOST_HOOKS;
     std::map<Key, std::vector<A> > PATCHES;
+    /* Code that belongs to a function but lies outside it (game_data/variants.txt): (cpu, entry)
+     * -> (at, size). Empty for the USA dump. */
+    std::map<Key, std::vector<std::pair<A, A> > > EXTRA_CODE;
     bool V_ALL, V_IND_IN;
     Globals() : V_ALL(false), V_IND_IN(false) { memset(FLAG_STATS, 0, sizeof FLAG_STATS); }
 };
@@ -511,6 +514,7 @@ struct FuncGen {
     bool thumb;
     bool hasEnd;
     A end;
+    std::vector<std::pair<A, A> > extra; /* code of this function outside [start, end) */
     std::map<A, Insn> insns;
     std::set<A> labels;
     std::vector<std::string> problems;
@@ -520,16 +524,24 @@ struct FuncGen {
         : cpu(cpu_), m(F("m%d", cpu_)), img(img_), entries(entries_), start(start_), thumb(thumb_), hasEnd(hasEnd_), end(end_)
     {
         labels.insert(start);
+        std::map<Key, std::vector<std::pair<A, A> > >::const_iterator x = G->EXTRA_CODE.find(key(cpu, start));
+        if (x != G->EXTRA_CODE.end()) extra = x->second;
     }
 
     std::string name_of(A t) const { return F("R%d_", cpu) + X8(t); }
     std::string invoke(A t) const { return name_of(t) + "(c)"; }
     bool is_entry(A t) const { return entries->count(t) != 0; }
+    bool in_extra(A t) const
+    {
+        for (size_t i = 0; i < extra.size(); i++)
+            if (extra[i].first <= t && t < extra[i].first + extra[i].second) return true;
+        return false;
+    }
     bool local(A t) const
     {
         if (t == start) return true;
         if (is_entry(t)) return false;
-        if (hasEnd) return start <= t && t < end;
+        if (hasEnd) return (start <= t && t < end) || in_extra(t);
         return true;
     }
     std::string reg(int n, A pc) const { return n == 15 ? hx(pc) : R(n); }
@@ -1679,11 +1691,12 @@ struct FuncGen {
     void run()
     {
         std::vector<A> work(1, start);
+        for (size_t i = 0; i < extra.size(); i++) work.push_back(extra[i].first);
         while (!work.empty()) {
             A a = work.back();
             work.pop_back();
             if (insns.count(a)) continue;
-            if (hasEnd && !(start <= a && a < end)) {
+            if (hasEnd && !(start <= a && a < end) && !in_extra(a)) {
                 problems.push_back(X8(a) + ": flow leaves function");
                 continue;
             }
@@ -1698,7 +1711,7 @@ struct FuncGen {
             }
             for (size_t i = 0; i < r.flow.lrtargets.size(); i++) {
                 A t = r.flow.lrtargets[i];
-                if (local(t) && img->has32(t & ~3ll) && (!hasEnd || (start <= t && t < end))) {
+                if (local(t) && img->has32(t & ~3ll) && (!hasEnd || (start <= t && t < end) || in_extra(t))) {
                     labels.insert(t);
                     work.push_back(t);
                 }

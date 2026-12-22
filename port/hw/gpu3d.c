@@ -5175,6 +5175,21 @@ static BOOL ip_flat(const IpSrc *p, int n) {
     return TRUE;
 }
 
+/* The polygon of A that B's i, part of a battle's HUD, stands in for: same shape, same place, other
+ * contents, as in a list's rows when the cursor moves. By key1 it would slide in from another row.
+ * -1 if there is none. */
+static int ip_slot(const IpSrc *a, const IpSrc *b, int na, int i) {
+    int g = sIpGroupOf[1][i], j, best = -1;
+    if (g < 0 || sIpGroup[1][g].pair < 0 || b[i].anc[2] != 0 || !ip_flat_poly(&b[i])) return -1;
+    for (j = 0; j < na; j++) {
+        if (a[j].key2 != b[i].key2 || sIpUsed[j] || sIpGroupOf[0][j] != sIpGroup[1][g].pair) continue;
+        if (ip_dist(sIpC[0][j], sIpC[1][i]) > 0.001f) continue;
+        if (a[j].key1 == b[i].key1) return j;
+        if (best < 0) best = j;
+    }
+    return best;
+}
+
 /* Matches B's polygons to A's. match[i] is the index in A, IP_MOVED (A had it at B's place less
  * delta[i]) or -1 (drawn where it is). FALSE when the list is not to be interpolated. */
 static BOOL ip_match(IpSlot *s) {
@@ -5199,9 +5214,20 @@ static BOOL ip_match(IpSlot *s) {
     /* First the polygons with the same key1 in the paired object. */
     for (i = 0; i < na; i++) sIpKey[i] = ip_mix(a[i].key1, (u32)sIpGroupOf[0][i] * 0x9E3779B1u + 1u);
     ip_index(sIpKey, na);
+    for (i = 0; i < nb && hw_interp_flat; i++) {
+        int m = ip_slot(a, b, na, i);
+        IpBucket *k;
+        if (m < 0) continue;
+        s->match[i] = m;
+        sIpUsed[m] = 1;
+        matched++;
+        sIpGroup[1][sIpGroupOf[1][i]].count++;
+        k = ip_find(ip_mix(b[i].key1, (u32)sIpGroupOf[0][m] * 0x9E3779B1u + 1u), FALSE);
+        if (k) k->seen++;
+    }
     for (i = 0; i < nb; i++) {
         int g = sIpGroupOf[1][i], m;
-        if (g < 0 || sIpGroup[1][g].pair < 0) continue;
+        if (g < 0 || sIpGroup[1][g].pair < 0 || s->match[i] >= 0) continue;
         m = ip_pick(ip_mix(b[i].key1, (u32)sIpGroup[1][g].pair * 0x9E3779B1u + 1u), i, (float)IP_MOVE_MAX);
         if (m < 0) continue;
         s->match[i] = m;

@@ -1,4 +1,6 @@
 # Player's guide
+[![en](https://img.shields.io/badge/lang-en-red.svg)](README.md)
+[![es](https://img.shields.io/badge/lang-es-yellow.svg)](README.es.md)
 
 - [PC](#pc): [getting started](#getting-started), [controls](#controls), [saving](#saving),
   [settings](#settings)
@@ -9,8 +11,12 @@
 ## Getting started
 
 1. Run `rh_pc.exe` and choose your Radiant Historia (USA) ROM. It is copied, so you can move or
-   delete the original afterwards.
+   delete the original afterwards. A ROM patched with the Tales-Tra Spanish translation works
+   too, and the game is then in Spanish.
 2. Press **Start Game**. The first time, it spends a moment preparing the game.
+
+**Language** sets the menus to English or Spanish. It starts as your system's language, and does
+not change the game's text, which comes from the ROM.
 
 The picture matches your window and monitor from the start. To use the whole of a wide screen, set
 **Aspect ratio** under **Settings > Graphics**.

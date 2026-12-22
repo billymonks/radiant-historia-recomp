@@ -20,8 +20,9 @@
  * strip are at the wide view's left edge, the buttons at its right. */
 #define MENU_DX (-32 - Tv_UiSide())
 #define MENU_DY (-20)
-#define YBTN_DX (-62 + Tv_UiSide())  /* Y AUTO BATTLE: DS (118, 4) -> tv (88, 8) */
-#define XBTN_DX (-63 + Tv_UiSide())  /* X HELP: DS (207, 4) -> tv (176, 8) */
+#define BTN_ROOM (TV_SPANISH() && Tv_UiSide() == 0 ? 8 : 0) /* its command list is wider */
+#define YBTN_DX (-62 + Tv_UiSide() + BTN_ROOM) /* Y AUTO BATTLE: DS (118, 4) -> tv (88, 8) */
+#define XBTN_DX (-63 + Tv_UiSide() + BTN_ROOM) /* X HELP: DS (207, 4) -> tv (176, 8) */
 #define SKIP_DX (-36 + Tv_UiSide())  /* SKIP: DS (216, 4) -> tv (212, 8) */
 #define STRIP_DX (-33 - Tv_UiSide()) /* panel row and enemy strip: DS x 5 -> tv 4 */
 #define ENEMY_DY 21                  /* enemy name and HP bar: DS y 170-188 -> tv 215-233 */
@@ -428,6 +429,18 @@ static BOOL bh_tiles_shown(int tile, int w, int h)
     return FALSE;
 }
 
+/* Whether the text's first column has a letter's pixel at row y or next to it. Only there does the
+ * outline go around it on the left. */
+static BOOL bh_tag_edge(int tile, int y)
+{
+    int border = bh_sheet_pixel(tile, TAG_ARROW, y), i;
+    for (i = y - 1; i <= y + 1; i++) {
+        int p = i < 0 || i >= TAG_H ? 0 : bh_sheet_pixel(tile, TAG_ARROW + 1, i);
+        if (p != 0 && p != border) return TRUE;
+    }
+    return FALSE;
+}
+
 /* Builds the mirrored tag from the game's tag at `tile`. Returns FALSE if there is no room
  * for it. */
 static BOOL bh_build_tag_now(int tile)
@@ -452,7 +465,7 @@ static BOOL bh_build_tag_now(int tile)
     same = TRUE;
     for (i = 0; i < TAG_WORDS; i++) buf[i] = 0;
     for (y = 0; y < TAG_H; y++) {
-        for (x = 0; x < TAG_W; x++) {
+        for (x = bh_tag_edge(tile, y) ? 0 : 1; x < TAG_W; x++) {
             if (x == 0 || x == TAG_W - TAG_ARROW - 1) src = TAG_ARROW; /* border */
             else if (x < TAG_W - TAG_ARROW - 1) src = x + TAG_ARROW;  /* text */
             else src = TAG_W - 1 - x;                                  /* arrow, reversed */

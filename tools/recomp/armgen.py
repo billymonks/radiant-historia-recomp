@@ -195,6 +195,9 @@ V_THRU = set()  # (cpu, entry) of the functions with a path from entry to return
 # call rt_tv_patch, with the addresses its answer may continue at.
 HOST_HOOKS = set()
 PATCHES = {}
+# Code that belongs to a function but lies outside it (recomp.py, game_data/variants.txt):
+# (cpu, entry) -> [(at, size)]. Empty for the USA dump.
+EXTRA_CODE = {}
 V_ALL = [False]
 V_IND_IN = [False]  # some function in V_TAKEN reads V on entry
 V_OFF = bool(os.environ.get("RECOMP_VKEPT"))
@@ -377,6 +380,7 @@ class FuncGen:
         self.start = start
         self.thumb = thumb
         self.end = end  # exclusive bound from the symbol table, or None
+        self.extra = tuple(EXTRA_CODE.get((cpu, start), ()))  # code of this function outside [start, end)
         self.insns = {}  # addr -> (size, lines, flow)
         self.labels = set([start])
         self.problems = []
@@ -389,13 +393,16 @@ class FuncGen:
         name = self.name_of(t)
         return "%s(c)" % name if name else "rt_call(c, %s)" % hx(t)
 
+    def in_extra(self, t):
+        return any(at <= t < at + size for at, size in self.extra)
+
     def local(self, t):
         if t == self.start:
             return True
         if t in self.entries:
             return False
         if self.end is not None:
-            return self.start <= t < self.end
+            return self.start <= t < self.end or self.in_extra(t)
         return True
 
     def reg(self, n, pc):
@@ -1545,12 +1552,12 @@ class FuncGen:
         return self.arm(a, w)
 
     def run(self):
-        work = [self.start]
+        work = [self.start] + [at for at, _ in self.extra]
         while work:
             a = work.pop()
             if a in self.insns:
                 continue
-            if self.end is not None and not (self.start <= a < self.end):
+            if self.end is not None and not (self.start <= a < self.end) and not self.in_extra(a):
                 self.problems.append("%08X: flow leaves function" % a)
                 continue
             r = self.decode(a)
@@ -1564,7 +1571,7 @@ class FuncGen:
                 work.append(t)
             for t in flow.lrtargets:
                 if self.local(t) and self.img.u32(t & ~3) is not None and (
-                        self.end is None or self.start <= t < self.end):
+                        self.end is None or self.start <= t < self.end or self.in_extra(t)):
                     self.labels.add(t)
                     work.append(t)
             if flow.fall:

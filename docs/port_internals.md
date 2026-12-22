@@ -42,8 +42,9 @@ port/
 gamepad. No game data is in the program (and, in a release, no game code:
 [build_from_rom.md](build_from_rom.md)): on first start it asks for your Radiant Historia (USA)
 `.nds` file (the system's file dialog). The file is checked by SHA-1
-(`fa6d2b0e786ed196a911e9036e86d55027cf0fe2`); another dump with the game code `BRJE` can be used
-after a warning, anything else is refused. The check runs on a thread of its own, with a progress
+(`fa6d2b0e786ed196a911e9036e86d55027cf0fe2`, or one of the images
+`game_data/variants.txt` covers); another dump with the game code `BRJE` can be used after a
+warning, anything else is refused. The check runs on a thread of its own, with a progress
 bar, and as it reads the file it copies it into the app's folder (`%LOCALAPPDATA%\RadiantHistoria`)
 as `baserom.nds`; the
 settings' `rom =` names the copy. It is checked again each time the launcher opens; **Change ROM**
@@ -93,6 +94,7 @@ scripted run's save and state stay in the working directory.
 | `guard_band` | 0/1 | Hardware renderer: 1, the default, leaves the cut at the frame's sides to the renderer, so ground at the edges keeps still; 0 cuts as the DS does (`hw_guard_band`, [pc_runtime.md](pc_runtime.md)) |
 | `frame_rate` | `0`, `60`, `120`, `144`... or `display` | Hardware renderer: frames shown a second, the 3D interpolated between the game's 30 (`display`: the display's refresh rate; 0: the game's own; the launcher's default is `display`, a scripted run's 0; with `vsync`, at most the display's rate). See [pc_runtime.md](pc_runtime.md#frame-rate) |
 | `renderer` | `opengl`, `vulkan`, `direct3d`, `software` | What draws the 3D: OpenGL 3.3 (default), Vulkan 1.3, Direct3D 11 (Windows; feature level 10.0 or more) or the processor alone. One that cannot start gives way to the next of OpenGL, Direct3D and Vulkan, then to software |
+| `language` | `auto`, `en`, `es` | The launcher's and menus' language. `auto` (default): Spanish if the system's first language is Spanish of any country, else English. The texts are in `port/frontend/lang.c` |
 | `show_fps` | 0/1 | The pictures shown a second and the time each takes, at the top right while playing |
 | `vsync`, `fullscreen` | 0/1 | |
 | `scale` | N | Window size, × DS resolution |

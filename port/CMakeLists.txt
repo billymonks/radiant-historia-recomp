@@ -148,7 +148,7 @@ endif()
 # default, and the Dreamcast's only way): the translated code is linked in, as below.
 option(RH_GAME_MODULE "rh_pc without translated code: it builds a game module from the player's ROM" OFF)
 set(RH_TCC_DIR "" CACHE PATH "A TinyCC (the folder holding tcc.exe) to put in a release's game_build")
-set(RH_DIST_ROM "" CACHE FILEPATH "ROM whose translation's SHA-1 a release's game_build records")
+set(RH_DIST_ROM "" CACHE STRING "ROMs (;-separated) whose translations' SHA-1s a release's game_build records")
 
 set(RH_RECOMP_DIR ${RH_REPO_ROOT}/build/recomp CACHE PATH "Output of tools/recomp/recomp.py")
 set(RH_ROM ${RH_REPO_ROOT}/baserom.nds CACHE FILEPATH "The Radiant Historia (USA) ROM the game code is translated from")
@@ -212,7 +212,7 @@ if(RH_GAME_MODULE OR EXISTS ${RH_RECOMP_DIR}/sources.txt)
   endif()
   target_link_libraries(rh_imgui PUBLIC SDL2::SDL2)
 
-  add_library(rh_frontend STATIC frontend/frontend.cpp frontend/rom.c frontend/states.c frontend/gamebuild.c)
+  add_library(rh_frontend STATIC frontend/frontend.cpp frontend/rom.c frontend/states.c frontend/gamebuild.c frontend/lang.c)
   target_include_directories(rh_frontend PRIVATE sdl2)
   if(RH_GAME_MODULE)
     target_compile_definitions(rh_frontend PRIVATE RH_GAME_MODULE)
@@ -259,7 +259,10 @@ if(RH_GAME_MODULE OR EXISTS ${RH_RECOMP_DIR}/sources.txt)
   endif()
   # The X/Y relabelling is always built; the xbox_buttons setting switches it (rt_xbox_buttons).
   # The hardware renderer (sdl2/gl_gpu.c, OpenGL 3.3) is chosen at run time beside the software one.
-  target_compile_definitions(rh_pc PRIVATE PORT_XBOX_BUTTONS RH_FRONTEND RH_HW_RENDERER)
+  # RT_ROM_TRIMMED: the player's ROM may be cut to its data, as a fan translation's patcher
+  # makes it. RT_ROM_PATCHED: it may be an image of game_data/variants.txt. Always on here; the
+  # Dreamcast sets both from the image it is built with.
+  target_compile_definitions(rh_pc PRIVATE PORT_XBOX_BUTTONS RH_FRONTEND RH_HW_RENDERER RT_ROM_TRIMMED RT_ROM_PATCHED)
   target_link_libraries(rh_pc PRIVATE rh_frontend rh_port_runtime rh_port_sdl2)
   if(RH_GAME_MODULE)
     target_sources(rh_pc PRIVATE rt/module.c)
@@ -338,9 +341,9 @@ if(RH_GAME_MODULE OR EXISTS ${RH_RECOMP_DIR}/sources.txt)
     if(RH_TCC_DIR)
       list(APPEND RH_DIST_BUNDLE --tcc ${RH_TCC_DIR})
     endif()
-    if(RH_DIST_ROM)
-      list(APPEND RH_DIST_BUNDLE --rom ${RH_DIST_ROM})
-    endif()
+    foreach(rom IN LISTS RH_DIST_ROM)
+      list(APPEND RH_DIST_BUNDLE --rom ${rom})
+    endforeach()
   endif()
   add_custom_target(dist
     COMMAND ${CMAKE_COMMAND} -E rm -rf ${RH_DIST_DIR}

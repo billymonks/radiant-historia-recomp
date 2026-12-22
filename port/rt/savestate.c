@@ -140,6 +140,26 @@ BOOL savestate_load(const char *path, long *frame, char *err, size_t errSize)
     return TRUE;
 }
 #else
+/* TRUE if a snapshot is of another cartridge image than the one running: the checksums of the
+ * header, which the DS keeps a copy of at the end of main RAM. */
+static BOOL other_rom(const u8 *data, size_t size)
+{
+    size_t pos = sizeof k_magic;
+    u8 now[2];
+    while (pos + 12 <= size) {
+        u32 len = data[pos + 8] | data[pos + 9] << 8 | data[pos + 10] << 16 | (u32)data[pos + 11] << 24;
+        if (len > size - pos - 12) return FALSE;
+        if (memcmp(data + pos, "memory\0", 8) == 0) {
+            const u8 *h = data + pos + 12 + 0x3FFE00;
+            if (len < 0x400000 || memcmp(h + 0xC, "BRJE", 4) != 0) return FALSE;
+            boot_rom_read(now, 0x15E, 2);
+            return memcmp(h + 0x15E, now, 2) != 0;
+        }
+        pos += 12 + (size_t)len;
+    }
+    return FALSE;
+}
+
 BOOL savestate_load(const char *path, long *frame, char *err, size_t errSize)
 {
     HwState backup;
@@ -165,6 +185,11 @@ BOOL savestate_load(const char *path, long *frame, char *err, size_t errSize)
         return FALSE;
     }
     fclose(f);
+    if (other_rom(data, (size_t)size)) {
+        free(data);
+        snprintf(err, errSize, "it is of another ROM");
+        return FALSE;
+    }
 
     /* Keep the current machine to go back to if the snapshot fails half way. That requires
      * it to be at a safe point too. */

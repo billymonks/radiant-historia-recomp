@@ -504,7 +504,7 @@ static BOOL game_module(const char *rom, BOOL load)
             Frontend_GameBuildFinish();
             if (state != 1) {
                 char msg[1100];
-                snprintf(msg, sizeof msg, "The game could not be prepared. %s", text);
+                snprintf(msg, sizeof msg, "%s %s", Frontend_Text("The game could not be prepared."), text);
                 Frontend_ErrorBox(msg);
                 return FALSE;
             }
@@ -690,6 +690,10 @@ static u16 auto_map(void)
  * ends it. FALSE if there is none. This reads the game's memory, so check every address.
  */
 #define FIELD_SCREEN_PLACE_NAMES 0xA8
+#ifdef RH_FRONTEND
+/* The Spanish translation's codes 0x10 to 0x1F in Latin-1, 0 not known */
+static const u8 k_spanish[16] = {0xE1, 0xE9, 0xED, 0xF3, 0xFA, 0xFC, 0xF1, 0xA1, 0xC1, 0xC9, 0xCD, 0xD3, 0xDA, 0, 0, 0xBF};
+#endif
 static BOOL auto_area_name(u16 map, char *out, size_t n)
 {
     u32 scr = ram32(WORK_FIELD_SCREEN), file, data, header, entry, text = 0;
@@ -723,6 +727,14 @@ static BOOL auto_area_name(u16 map, char *out, size_t n)
         } else if (c >= 0x21 && c <= 0x7E) {
             out[len++] = (char)c;
         }
+#ifdef RH_FRONTEND
+        else if (c == 0x20) { /* the Spanish translation's space */
+            if (len > 0 && out[len - 1] != ' ') out[len++] = ' ';
+        } else if (c >= 0x10 && c < 0x20 && k_spanish[c - 0x10] && len + 2 < n) { /* and letters, as UTF-8 */
+            out[len++] = (char)(0xC0 | k_spanish[c - 0x10] >> 6);
+            out[len++] = (char)(0x80 | (k_spanish[c - 0x10] & 0x3F));
+        }
+#endif
     }
     while (len > 0 && out[len - 1] == ' ') len--;
     out[len] = 0;
@@ -1113,6 +1125,11 @@ int main(int argc, char **argv)
     if (statesDir) Frontend_SetStatesDir(statesDir);
     g_state.slots = !stateFile && (statesDir || !scripted) && Frontend_StatesDir() != NULL;
     if (g_state.slots) Frontend_SetStateHooks(menu_save, menu_load);
+    {
+        u8 crc[2];
+        boot_rom_read(crc, 0x15E, 2);
+        Frontend_SetGameRom(crc[0] | crc[1] << 8);
+    }
     g_menuFrame = &frame;
     if (!scripted && Frontend_ScreenshotDir() != NULL) Port_SetScreenshotDir(Frontend_ScreenshotDir());
 #else
@@ -1229,6 +1246,8 @@ int main(int argc, char **argv)
             if (r == FRONTEND_QUIT_TO_LAUNCHER) relaunch = TRUE;
             if (r != FRONTEND_RESUME) break;
         }
+        if ((in->hotkeys & PORT_HOTKEY_SAVE_STATE) && g_state.slots && !Frontend_MayQuickSave())
+            ((PortHostInput *)in)->hotkeys &= ~PORT_HOTKEY_SAVE_STATE;
 #endif
         if (in->hotkeys & PORT_HOTKEY_SAVE_STATE) state_request(FALSE, state_quick_path(), 0);
         if (in->hotkeys & PORT_HOTKEY_LOAD_STATE) state_request(TRUE, state_quick_path(), 0);

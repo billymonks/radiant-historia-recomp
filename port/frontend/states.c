@@ -3,7 +3,7 @@
  *
  *   slot_01.state ... slot_10.state   the slots; F5 and F7 use the quick slot (state_slot)
  *   auto_000123_battle.state          autosaves, in the order they were made. Past
- *   auto_000124_area.state            autosave_max the oldest are deleted.
+ *   auto_000124_area.state            autosave_max the oldest of the running ROM's are deleted.
  *
  * The quick save of older versions (rh.state) becomes slot 1.
  */
@@ -111,13 +111,66 @@ static void ReadArea(const char *statePath, char *out, size_t n) {
     fclose(f);
     out[got] = 0;
     for (i = 0; i < got; i++)
-        if ((unsigned char)out[i] < 32 || (unsigned char)out[i] > 126) out[i] = 0; /* one line of plain text */
+        if ((unsigned char)out[i] < 32 || out[i] == 127) out[i] = 0; /* one line of UTF-8 */
 }
 
 long long Frontend_FileTime(const char *path) {
     struct stat st;
     if (stat(path, &st) != 0) return 0;
     return (long long)st.st_mtime;
+}
+
+static unsigned sGameRom;
+
+void Frontend_SetGameRom(unsigned rom) { sGameRom = rom; }
+
+/* From the header's copy at the end of main RAM, in the state's memory block (rt/savestate.c) */
+static unsigned ReadStateRom(const char *path) {
+    unsigned char b[12], h[4];
+    unsigned rom = 0;
+    long pos = 8;
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    while (fseek(f, pos, SEEK_SET) == 0 && fread(b, 1, 12, f) == 12) {
+        unsigned len = b[8] | b[9] << 8 | b[10] << 16 | (unsigned)b[11] << 24;
+        if (memcmp(b, "memory\0", 8) == 0) {
+            pos += 12 + 0x3FFE00;
+            if (len >= 0x400000 && fseek(f, pos + 0xC, SEEK_SET) == 0 && fread(h, 1, 4, f) == 4 &&
+                memcmp(h, "BRJE", 4) == 0 && fseek(f, pos + 0x15E, SEEK_SET) == 0 && fread(h, 1, 2, f) == 2)
+                rom = h[0] | h[1] << 8;
+            break;
+        }
+        if (len > 0x4000000) break;
+        pos += 12 + (long)len;
+    }
+    fclose(f);
+    return rom;
+}
+
+unsigned Frontend_StateRom(const char *path) {
+    static struct {
+        char path[1100];
+        long long time;
+        unsigned rom;
+    } seen[256]; /* the menu asks every frame */
+    unsigned at = 0;
+    const char *p;
+    long long t = Frontend_FileTime(path);
+    if (t == 0) return 0;
+    for (p = path; *p; p++) at = at * 31 + (unsigned char)*p;
+    at %= 256;
+    if (seen[at].time != t || strcmp(seen[at].path, path) != 0) {
+        snprintf(seen[at].path, sizeof(seen[at].path), "%s", path);
+        seen[at].time = t;
+        seen[at].rom = ReadStateRom(path);
+    }
+    return seen[at].rom;
+}
+
+const char *Frontend_OtherRom(const char *path) {
+    unsigned rom = Frontend_StateRom(path);
+    if (rom == 0 || sGameRom == 0 || rom == sGameRom) return NULL;
+    return rom == 0x56A6 ? "English" : rom == 0x9D5E ? "Spanish" : "other";
 }
 
 void Frontend_DeleteState(const char *path) {
@@ -238,5 +291,6 @@ void Frontend_PruneAutosaves(int keep) {
     static FrontendAutosave all[LIST_MAX];
     unsigned highest;
     int n = ListAll(all, LIST_MAX, &highest), i;
-    for (i = keep < 0 ? 0 : keep; i < n; i++) Frontend_DeleteState(all[i].path);
+    for (i = 0; i < n; i++)
+        if (Frontend_OtherRom(all[i].path) == NULL && keep-- <= 0) Frontend_DeleteState(all[i].path);
 }

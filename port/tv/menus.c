@@ -78,6 +78,7 @@ static const MnOff mn_campClose = {28, -20}; /* close button: tv (292, 6) */
 static const MnOff mn_campGold = {32, 99};   /* gold plate: tv (231, 223) */
 
 #define MN_CAMP_NARROW 14 /* how much narrower the top page's help and quest boxes are */
+#define MN_CAMP_LONG 6    /* how far left the Spanish help text starts, to fit the narrower box */
 #define MN_CAMP_WIDEN 64  /* extends the header's bars to the tv screen's right edge */
 
 static void mn_campLayout(MnCampLayout *l)
@@ -175,6 +176,7 @@ BOOL TvCamp_CanvasShift(u32 canvas, s32 *dx, s32 *dy)
     o = i < 8 ? l.list : i == 8 || (i == 9 && l.helpHead) ? l.help : i == 10 ? l.quest : mn_campHide;
     *dx = o.x;
     *dy = o.y;
+    if (TV_SPANISH() && mn_campPage() == 0 && (i == 8 || i == 9)) *dx -= MN_CAMP_LONG;
     return TRUE;
 }
 

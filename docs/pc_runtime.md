@@ -6,7 +6,7 @@ same model with another backend ([dreamcast.md](dreamcast.md)).
 
 ```
 ROM          ---> tools/recomp/recomp.py ---> build/recomp/*.c   (generated, never committed)
-game_data/   -----------^   function list, tv layer places
+game_data/   -----------^   function list, tv layer places, patched images covered
 
 port/rt/                  CPU runtime, memory map, core I/O, scheduler, boot, BIOS calls
 port/hw/                  VRAM, 2D engines, 3D engine, sound, SPI, real-time clock, save chip
@@ -48,6 +48,12 @@ options.
 size). The ARM7's are found by following the code from its entry points, then by trying
 pointer-like words that decode cleanly. Each guest function becomes one C function. Literal-pool
 loads are folded to constants, and the compiler's switch tables are recognised.
+
+**Patched images.** A ROM whose code is not the USA dump's is translated only if
+`game_data/variants.txt` has a block for it. Its `range` lines name code outside a function's
+[address, address + size) that belongs to it: a detour, which a patch branches to in free space
+and back from. That code is translated into the same C function, so the function's labels, its tv
+layer patches and its flags still hold. The rest is translated as the USA dump is.
 
 **Control flow.** A translated function returns the address it finally branched to, and its
 caller compares that with the return address it expects. If they differ, the caller looks for the
@@ -175,7 +181,8 @@ the DS layouts show 3D on both screens in alternate frames.
 
 Flat polygons without perspective, which menus use for panels and cursors under 2D text, are not
 moved, or they would drift away from their text. In battle they are, because the battle draws its
-characters that way.
+characters that way. A piece of the battle's HUD that has the place of one of the same shape, such as a
+row of the item list when the cursor moves, stays there.
 
 The interpolated 3D lags the 2D by at most two DS frames. Above 60 a second, pictures are shown
 between DS frames, at each refresh with vsync or at each tick of a clock without it
@@ -201,6 +208,10 @@ contents. It takes about 6 MB. Loading one replaces the save chip in memory; the
 changes when the game next writes to it. The renderer and the tv layer's variables are not part of
 a state. Each block records its size, and a state from a build with other structures is refused.
 If loading fails, the machine is put back as it was.
+
+A state loads only with the ROM that made it, told by the header checksum in the copy of the
+header that main RAM holds. The menu marks the others, F5 does not save over them, and
+`autosave_max` counts each ROM's autosaves on their own.
 
 ### Threads
 

@@ -157,6 +157,13 @@ next two blocks of a stream such as the music, the second block of a file just o
 a guess: `port/rt/rom_next.h` records which block tends to follow which, and the running game adds
 to it. `tools/dc_romnext.py` makes that table from `RH_ROMTRACE` runs of the PC build.
 
+A patched image is usually trimmed to the data it holds, and is read past its end as 0xFF, the
+unwritten rest of the chip; `-DRT_ROM_TRIMMED` then masks an address to the chip and not to the
+file. Its files sit elsewhere as well, so its table is `port/rt/rom_next_<code>.h`, which the
+Makefile picks by the image's code. `dc_romnext.py --map USA.nds IMAGE.nds TRACE...` writes one
+without playing the game through again, by mapping each block to whatever holds the same file or
+`Data.bin` asset in the other image; traces of the image itself beat the mapping.
+
 With that thread running, the game's does not block on the drive. A block that is not there makes the emulated card
 look busy, so DS time goes on. `port/tv/system.c` checks larger reads before the game makes them
 and lets the other threads, the music decoder above all, run until the data is there.
@@ -194,7 +201,9 @@ alternate. The Makefile therefore writes its own linker script from KallistiOS's
   at chosen offsets (`RT_SPRITE`; `RT_QUADB` and `RT_QUADC` in `port/hw/gpu3d.c`).
 
 Two builds that differ by a few hundred bytes can differ by 0.3 ms a frame in one scene for this
-reason alone. Treat a smaller gain than that as unproven until a second build shows it too.
+reason alone. Treat a smaller gain than that as unproven until a second build shows it too. That
+is why `-DRT_ROM_TRIMMED` is kept out of the USA build, which compiles the code it always has.
+The Spanish translation's build is another layout, with an `RH_RT_PAD` of its own in the Makefile.
 
 ## Performance
 

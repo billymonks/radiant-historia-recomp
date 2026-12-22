@@ -61,6 +61,9 @@ static u16 g_auxspicnt;
 static u8 g_auxspidata;
 static u32 g_cardPos, g_cardLen, g_cardAddr, g_cardMode;
 static u32 g_cardChipId = 0x00007FC2;
+#ifdef RT_ROM_TRIMMED
+static u32 g_cardMask; /* the chip's address mask (io_card_set_rom) */
+#endif
 
 static u16 g_vcount;
 
@@ -357,6 +360,13 @@ void io_card_set_rom(const u8 *rom, u32 size)
 {
     g_rom = rom;
     g_romSize = size;
+#ifdef RT_ROM_TRIMMED
+    {   /* this image is cut to its data; the chip the card mirrors within is a power of two */
+        u32 chip = 0x8000;
+        while (chip < size && chip < 0x80000000u) chip <<= 1;
+        g_cardMask = size ? (chip - 1) | 0xFFF : 0;
+    }
+#endif
 }
 
 u32 io_card_chip_id(void) { return g_cardChipId; }
@@ -507,7 +517,11 @@ static void card_start(void)
     g_cardMode = g_cardCmd[0];
     if (g_cardMode == 0xB7) {
         g_cardAddr = ((u32)g_cardCmd[1] << 24) | ((u32)g_cardCmd[2] << 16) | ((u32)g_cardCmd[3] << 8) | g_cardCmd[4];
+#ifdef RT_ROM_TRIMMED
+        if (g_cardMask) g_cardAddr &= g_cardMask;
+#else
         if (g_romSize) g_cardAddr &= (g_romSize - 1) | 0xFFF;
+#endif
         if (g_cardAddr < 0x8000) g_cardAddr = 0x8000 + (g_cardAddr & 0x1FF);
         {
             static int log = -1;

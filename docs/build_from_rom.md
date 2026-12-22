@@ -14,7 +14,8 @@ SDL2.dll
 game_build/
   src/             the runtime's headers a module is compiled against, and rt_module.c
   data/            what the translator needs beside the ROM: the addresses of the game's
-                   functions and the tv layer's places in them (game_data/)
+                   functions, the tv layer's places in them, and the images covered
+                   besides the USA dump (game_data/)
   stamp.txt        a hash of the above and of the translator: a module belongs to one release
   tcc/             TinyCC, the C compiler used by default
 ```
@@ -31,14 +32,15 @@ screen builds it, with a progress bar (`port/frontend/gamebuild.c`):
 
 1. **Checking the ROM.** The ARM9 and ARM7 programs are read from where the ROM's header says
    they are and their SHA-1 is compared with the USA dump's
-   (`b3fa9c1e60ca67904dddcdf6d24513ad6735f480`). The function list fits that code only, so
-   any other is refused. (The launcher's own check of the whole file, which lets another
-   `BRJE` dump through with a warning, comes before this; a dump that differs only outside
-   its code builds.)
+   (`b3fa9c1e60ca67904dddcdf6d24513ad6735f480`) and with each `code` of `data/variants.txt`,
+   the patched images covered. The function list fits those only, so any other is refused. (The
+   launcher's own check of the whole file, which lets another `BRJE` dump through with a
+   warning, comes before this; a dump that differs only outside its code builds.)
 2. **Translating.** The program's translator (`port/translate`) decompresses the ARM9, takes
    the ITCM block from its autoload list, and translates both processors' code to C: the
    same output, byte for byte, as a developer's `recomp.py` gives. If the
-   release recorded the SHA-1 of that output (`data/expected_c.sha1`), it is checked.
+   release recorded the SHA-1 of that output for this image (`data/expected_c.sha1`, a line
+   per image), it is checked.
 3. **Compiling** the C into the module, then loading it.
 
 It takes about 9 seconds with TinyCC on a fast desktop and is done once. An update of `rh_pc`
@@ -72,7 +74,8 @@ the release's `data`. The scripts remain the developer's translator, and the two
 the same C: a change to one is a change to the other. `--target dist` with `RH_DIST_ROM`
 records the SHA-1 of the scripts' output, which every player's translation is checked
 against, so a release whose two translators differ refuses to build its module; run
-`rh_pc --rom ROM --build-game` from `dist` before publishing one. To compare the files
+`rh_pc --rom ROM --build-game` from `dist` before publishing one. `RH_DIST_ROM` takes a
+`;`-separated list, one ROM per image covered, so that each is recorded. To compare the files
 themselves, build `translate.cpp` alone with `-DRH_TRANSLATE_MAIN` (`rh_translate ROM
 game_build/data OUT`) and compare `OUT` with `build/recomp`.
 

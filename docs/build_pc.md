@@ -1,4 +1,6 @@
 # Building the PC version
+[![en](https://img.shields.io/badge/lang-en-red.svg)](build_pc.md)
+[![es](https://img.shields.io/badge/lang-es-yellow.svg)](build_pc.es.md)
 
 This makes the same program as a release: `rh_pc.exe` and the files it needs. Building takes no
 ROM, and nothing of the game is in the result. The program asks for your own dump of the

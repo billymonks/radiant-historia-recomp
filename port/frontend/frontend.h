@@ -23,16 +23,33 @@ enum { FRONTEND_RESUME = 0, FRONTEND_QUIT_TO_LAUNCHER, FRONTEND_EXIT };
 /* The pause menu over the stopped game, until it is closed: FRONTEND_* */
 int Frontend_PauseMenu(void);
 
-/* ROM check: FRONTEND_ROM_VERIFIED (the SHA-1 of the USA dump), FRONTEND_ROM_HEADER (its game code
+/* The menus' language in use: PORT_LANGUAGE_ENGLISH or _SPANISH (lang.c) */
+int Frontend_Language(void);
+/* A menu text (or printf format) in that language, from its English */
+const char *Frontend_Text(const char *en);
+/* Why a save state failed (rt/savestate.c), its known beginnings in that language */
+const char *Frontend_Reason(const char *err);
+/* A key's name in that language, from SDL's */
+const char *Frontend_KeyText(const char *name);
+
+/* A message kept in English, to be shown in the language then in use */
+typedef struct {
+    const char *fmt; /* with at most one %s: arg */
+    char arg[80];
+} FrontendMsg;
+void Frontend_MsgText(const FrontendMsg *m, char *out, size_t n);
+
+/* ROM check: FRONTEND_ROM_VERIFIED (the SHA-1 of a dump it knows: the USA cartridge, or a patched
+ * image it covers, game_data/variants.txt), FRONTEND_ROM_HEADER (its game code
  * BRJE: another dump, or not hashed: full FALSE), FRONTEND_ROM_BAD. msg: what to show. */
 enum { FRONTEND_ROM_BAD = 0, FRONTEND_ROM_HEADER, FRONTEND_ROM_VERIFIED };
-int Frontend_CheckRom(const char *path, BOOL full, char *msg, size_t n);
+int Frontend_CheckRom(const char *path, BOOL full, FrontendMsg *msg);
 /* Checks the ROM and copies it into the app's folder on a thread. Start, then Poll each frame
  * (-1 while running, then FRONTEND_ROM_* with msg set), then Finish. Finish with keep: `use` is
  * the copy's path. Otherwise, or if there was nothing to copy, `use` is the file that was
  * checked. Starting again or Finish(FALSE) stops one that is running. */
 void Frontend_RomJobStart(const char *path);
-int Frontend_RomJobPoll(float *progress, char *msg, size_t n);
+int Frontend_RomJobPoll(float *progress, FrontendMsg *msg);
 void Frontend_RomJobFinish(BOOL keep, char *use, size_t n);
 /* The app's own folder, made if missing: %LOCALAPPDATA%\RadiantHistoria (Windows), else
  * $XDG_DATA_HOME/RadiantHistoria or ~/.local/share/RadiantHistoria; NULL if there is none */
@@ -65,10 +82,16 @@ BOOL Frontend_AutosaveNextPath(int reason, char *out, size_t n);
 /* The name of the area an autosave is made in, kept beside it (the same name, .txt) */
 void Frontend_AutosaveSetArea(const char *statePath, const char *area);
 int Frontend_ListAutosaves(FrontendAutosave *out, int max); /* newest first */
-void Frontend_PruneAutosaves(int keep);                     /* all but the newest keep deleted */
+void Frontend_PruneAutosaves(int keep); /* all but the newest keep of this ROM's deleted */
 void Frontend_ThumbPath(const char *statePath, char *out, size_t n);
 long long Frontend_FileTime(const char *path); /* 0: no file */
 void Frontend_DeleteState(const char *path);   /* and its picture and area name */
+/* The ROM a state was made with, by its header's checksum (0: not known). One of another ROM than
+ * the running one (SetGameRom) is kept but not loaded: Frontend_OtherRom has that ROM's name, or
+ * NULL if the state is this ROM's. */
+void Frontend_SetGameRom(unsigned rom);
+unsigned Frontend_StateRom(const char *path);
+const char *Frontend_OtherRom(const char *path);
 
 /* ---- Save states: the runtime's side (rt/main.c) ---- */
 /* save: written now (1), failed (0), or at the next frame where it can be (-1; the runtime
@@ -83,6 +106,8 @@ void Frontend_StateSaved(const char *path, int autoReason, BOOL ok, const char *
 void Frontend_StateLoaded(const char *path, BOOL ok, const char *err);
 /* F5 and F7's file: the quick slot's (state_slot) */
 BOOL Frontend_QuickSlotPath(char *out, size_t n);
+/* FALSE, with a notice, if the quick slot has a state of another ROM: F5 does not ask first */
+BOOL Frontend_MayQuickSave(void);
 /* F8 / F9: the quick slot moved by delta (round from 10 to 1), kept in the settings */
 void Frontend_ChangeQuickSlot(int delta);
 /* A line at the top left of the window for a few seconds (not in screenshots) */

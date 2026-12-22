@@ -1,0 +1,8 @@
+# Patched ROMs the port accepts besides the USA original.
+#   code SHA1 (of the ARM9 and ARM7), name TEXT, range FUNC AT SIZE (code FUNC jumps out to)
+
+# http://rh.tales-tra.com, with or without its antipiracy fix
+code 9d32860dfee0574a7a36653370203b5c33fd5c74
+name Spanish (Tales-Tra 1.1)
+range 02083580 02159D00 18
+range 0208E000 02159D20 14

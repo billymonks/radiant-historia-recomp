@@ -1,4 +1,6 @@
 # Radiant Historia recomp
+[![en](https://img.shields.io/badge/lang-en-red.svg)](README.md)
+[![es](https://img.shields.io/badge/lang-es-yellow.svg)](README.es.md)
 
 Native single-screen ports of **Radiant Historia** to **PC** and **Dreamcast**.
 
@@ -10,6 +12,13 @@ arranged to fit.
 This repository holds the runtime, the translator and tools only: **no game assets, ROMs,
 original binaries or game code**, translated or otherwise. The original game is required to
 run it: your dump of the USA cartridge, SHA1 `fa6d2b0e786ed196a911e9036e86d55027cf0fe2`.
+
+### Fan translations
+
+A ROM patched with the Tales-Tra **Spanish** translation (v1.1, <http://rh.tales-tra.com>) runs
+too, and the game is then in Spanish. Patch your own; nothing of the translation is here. The
+launcher and the port's own menus have their own setting, English or Spanish.
+[game_data/variants.txt](game_data/variants.txt) lists the images covered.
 
 ## Status
 

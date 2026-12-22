@@ -4,11 +4,11 @@
 A release translates and compiles the game by itself (port/translate, port/frontend/gamebuild.c).
 This is the developer's side:
 
-    python tools/recomp/build_game.py bundle --out DIR [--tcc DIR] [--rom ROM]
+    python tools/recomp/build_game.py bundle --out DIR [--tcc DIR] [--rom ROM]...
 
-writes what a release carries: the runtime's headers, the function list and hooks, optionally a
-TinyCC, and a stamp. With --rom also the SHA-1 of recomp.py's output, which a player's
-translation must match.
+writes what a release carries: the runtime's headers, the function list, hooks and variants,
+optionally a TinyCC, and a stamp. Each --rom also records the SHA-1 of recomp.py's output for that
+image, which a player's translation of it must match: give one per image the release covers.
 
     python tools/recomp/build_game.py build --rom ROM --out DIR --bundle GAME_BUILD
                                             [--cc COMPILER] [--jobs N] [--keep-c]
@@ -95,6 +95,18 @@ def c_hash(cdir):
     return h.hexdigest()
 
 
+def expected_c(data, code):
+    """The SHA-1 of the translation a release recorded for that program code, or None."""
+    path = Path(data) / "expected_c.sha1"
+    if not path.exists():
+        return None
+    for line in path.read_text().splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0].lower() == code.lower():
+            return f[1]
+    return None
+
+
 def cmd_bundle(a):
     root = HERE.parents[1]
     out = Path(a.out)
@@ -118,14 +130,19 @@ def cmd_bundle(a):
     stamp = bundle_stamp(out)
     (out / "stamp.txt").write_text(stamp + "\n")
     expected = out / "data" / "expected_c.sha1"
-    if a.rom:
+    lines = []
+    for rom in a.rom or []:
         tmp = out / "_c"
         shutil.rmtree(tmp, ignore_errors=True)
-        recomp.translate(tmp, a.rom, out / "data")
-        expected.write_text(c_hash(tmp) + "\n")
+        recomp.translate(tmp, rom, out / "data")
+        code, got = recomp.rom_code(rom)[3], c_hash(tmp)
+        lines.append("%s %s" % (code, got))
         shutil.rmtree(tmp)
-    print("game_build: %s, stamp %s%s" % (out, stamp[:12], ", translation %s" % expected.read_text()[:12]
-                                          if expected.exists() else ""))
+        print("game_build: %s translates to %s" % (recomp.variant_name(code, out / "data") or "the USA dump",
+                                                   got[:12]))
+    if lines:
+        expected.write_text("\n".join(lines) + "\n")
+    print("game_build: %s, stamp %s, %d translation(s) recorded" % (out, stamp[:12], len(lines)))
 
 
 # ---- a player's build ----
@@ -209,9 +226,10 @@ def cmd_build(a):
         fail(str(e))
     except OSError as e:
         fail("The ROM cannot be read: %s" % e)
-    if sha != recomp.CODE_SHA1 and not a.any_code:
-        fail("This ROM's program code is not that of Radiant Historia (USA), which this version "
-             "is made for (code SHA-1 %s): it cannot be translated." % sha)
+    variant = recomp.variant_name(sha, data)
+    if sha != recomp.CODE_SHA1 and variant is None and not a.any_code:
+        fail("This ROM's program code is not that of Radiant Historia (USA), nor of a translation "
+             "of it that this version covers (code SHA-1 %s): it cannot be translated." % sha)
     global BUNDLE
     BUNDLE = bundle
     cc, kind = find_cc(a.cc)
@@ -219,7 +237,7 @@ def cmd_build(a):
     shutil.rmtree(cdir, ignore_errors=True)
     target, tmp = out / MODULE_NAME, out / (MODULE_NAME + ".part")
     with open(out / "build.log", "w", encoding="utf-8") as log:
-        log.write("rom code %s\ncompiler %s\n" % (sha, " ".join(cc)))
+        log.write("rom code %s%s\ncompiler %s\n" % (sha, " " + variant if variant else "", " ".join(cc)))
         log.flush()
         # the translation takes nearly all of the time with TinyCC and half of it with an
         # optimising compiler
@@ -234,11 +252,11 @@ def cmd_build(a):
             fail("The translation stopped: %s" % e)
         finally:
             sys.stdout = keep
-        expected = data / "expected_c.sha1"
-        if expected.exists():
+        want = expected_c(data, sha)
+        if want is not None:
             got = c_hash(cdir)
             log.write("translation %s\n" % got)
-            if got != expected.read_text().strip() and not a.any_code:
+            if got != want and not a.any_code:
                 fail("The translation of this ROM is not the one this version was made with "
                      "(%s): see %s" % (got[:12], out / "build.log"))
         if tmp.exists():
@@ -302,7 +320,8 @@ def main():
     m = sub.add_parser("bundle", help="write a release's game_build folder from this checkout")
     m.add_argument("--out", required=True)
     m.add_argument("--tcc", help="a TinyCC to put in it (the folder holding tcc.exe)")
-    m.add_argument("--rom", help="record the translation's SHA-1 from this ROM")
+    m.add_argument("--rom", action="append",
+                   help="record the translation's SHA-1 from this ROM; once per image a release covers")
     m.set_defaults(fn=cmd_bundle)
     a = ap.parse_args()
     a.fn(a)

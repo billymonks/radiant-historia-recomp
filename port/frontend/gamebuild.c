@@ -75,19 +75,19 @@ BOOL Frontend_GameModulePath(const char *rom, char *out, size_t n, char *why, si
     char hex[41], stamp[64] = "", path[1100];
     const char *user = Frontend_UserDir();
     if (user == NULL) {
-        snprintf(why, wn, "There is no folder to keep the game's translated code in.");
+        snprintf(why, wn, "%s", Frontend_Text("There is no folder to keep the game's translated code in."));
         return FALSE;
     }
     if (!rt_module_code_hash(rom, hex)) {
-        snprintf(why, wn, "The ROM cannot be read: %s", rom);
+        snprintf(why, wn, Frontend_Text("The ROM cannot be read: %s"), rom);
         return FALSE;
     }
     /* the release's stamp: a module is made by, and for, one version of the translator and
      * the runtime's headers */
     snprintf(path, sizeof(path), "%s" SEP "stamp.txt", BuildDir());
     if (!FileWord(path, stamp, sizeof(stamp))) {
-        snprintf(why, wn, "The game_build folder that comes with this program is missing (%s). "
-                          "Unzip the release again, with all of its files.", BuildDir());
+        snprintf(why, wn, Frontend_Text("The game_build folder that comes with this program is missing (%s). "
+                                        "Unzip the release again, with all of its files."), BuildDir());
         return FALSE;
     }
     snprintf(out, n, "%s" SEP "game" SEP "%.16s-%.12s" SEP MODULE_NAME, user, hex, stamp);
@@ -203,7 +203,7 @@ static void BuildSay(int permille, const char *fmt, ...)
     SDL_AtomicSet(&sBuild.permille, permille);
     SDL_LockMutex(sBuild.lock);
     va_start(ap, fmt);
-    vsnprintf(sBuild.text, sizeof(sBuild.text), fmt, ap);
+    vsnprintf(sBuild.text, sizeof(sBuild.text), Frontend_Text(fmt), ap);
     va_end(ap);
     SDL_UnlockMutex(sBuild.lock);
 }
@@ -215,7 +215,7 @@ static void BuildFail(const char *fmt, ...)
     SDL_LockMutex(sBuild.lock);
     if (sBuild.msg[0] == '\0') {
         va_start(ap, fmt);
-        vsnprintf(sBuild.msg, sizeof(sBuild.msg), fmt, ap);
+        vsnprintf(sBuild.msg, sizeof(sBuild.msg), Frontend_Text(fmt), ap);
         va_end(ap);
     }
     SDL_UnlockMutex(sBuild.lock);
@@ -555,7 +555,7 @@ static BOOL CompileAll(const char *cdir, const char *target)
 static void TranslateProgress(void *user, int permille, const char *text)
 {
     (void)user;
-    BuildSay(10 + (sBuild.split - 10) * permille / 1000, "%s", text);
+    BuildSay(10 + (sBuild.split - 10) * permille / 1000, "%s", Frontend_Text(text));
 }
 
 static void RemoveStray(const char *dir, const char *name, BOOL isDir, void *user)
@@ -580,9 +580,70 @@ static void RemoveOlder(const char *dir, const char *name, BOOL isDir, void *use
     RemoveTree(path);
 }
 
+/* Two hex hashes, either case */
+static BOOL SameHash(const char *a, const char *b)
+{
+    for (; *a != '\0' && *b != '\0'; a++, b++) {
+        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (x != y) return FALSE;
+    }
+    return *a == *b;
+}
+
+/* data/variants.txt: the patched images the translator covers besides the USA dump, by their
+ * program code. TRUE if `code` is one of them; `name` is what that block calls it. */
+static BOOL VariantCode(const char *data, const char *code, char *name, size_t nn)
+{
+    char path[1200], line[300];
+    FILE *f;
+    BOOL mine = FALSE, found = FALSE;
+    snprintf(path, sizeof(path), "%s" SEP "variants.txt", data);
+    f = fopen(path, "r");
+    if (f == NULL) return FALSE;
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char key[16] = "", arg[200] = "", *rem = strchr(line, '#');
+        size_t len;
+        if (rem != NULL) *rem = '\0';
+        if (sscanf(line, "%15s %199[^\r\n]", key, arg) < 1) continue;
+        len = strlen(arg);
+        while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) arg[--len] = '\0';
+        if (strcmp(key, "code") == 0) {
+            mine = SameHash(arg, code);
+            found = found || mine;
+        } else if (strcmp(key, "name") == 0 && mine && name != NULL) {
+            snprintf(name, nn, "%s", arg);
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+/* data/expected_c.sha1: the SHA-1 of the translator's output for an image, by its program code,
+ * one "CODE TRANSLATION" line each. TRUE if this release recorded one for `code`. */
+static BOOL ExpectedC(const char *data, const char *code, char *out, size_t n)
+{
+    char path[1200], line[300];
+    FILE *f;
+    BOOL found = FALSE;
+    snprintf(path, sizeof(path), "%s" SEP "expected_c.sha1", data);
+    f = fopen(path, "r");
+    if (f == NULL) return FALSE;
+    while (!found && fgets(line, sizeof(line), f) != NULL) {
+        char which[64] = "", got[64] = "";
+        if (sscanf(line, "%63s %63s", which, got) != 2) continue;
+        if (SameHash(which, code)) {
+            snprintf(out, n, "%s", got);
+            found = TRUE;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
 static int BuildRun(void *unused)
 {
     char path[1300], cdir[1200], data[1100], part[1200], code[41], hash[41], want[64], err[500], parent[1100];
+    char variant[160] = "";
     const char *env = getenv("RH_CC");
     Uint32 t0 = SDL_GetTicks();
     char *slash;
@@ -593,19 +654,19 @@ static int BuildRun(void *unused)
         BuildFail("The ROM cannot be read: %s", sBuild.rom);
         goto stopped;
     }
-    if (strcmp(code, RT_MODULE_CODE_SHA1) != 0) {
-        BuildFail("This ROM's program code is not that of Radiant Historia (USA), which this version is made for "
-                  "(code SHA-1 %s): it cannot be translated.", code);
+    snprintf(data, sizeof(data), "%s" SEP "data", BuildDir());
+    if (strcmp(code, RT_MODULE_CODE_SHA1) != 0 && !VariantCode(data, code, variant, sizeof(variant))) {
+        BuildFail("This ROM's program code is not that of Radiant Historia (USA), nor of a translation of it that "
+                  "this version covers (code SHA-1 %s): it cannot be translated.", code);
         goto stopped;
     }
-    snprintf(data, sizeof(data), "%s" SEP "data", BuildDir());
     snprintf(cdir, sizeof(cdir), "%s" SEP "c", sBuild.outDir);
     snprintf(part, sizeof(part), "%s.part", sBuild.module);
     RemoveTree(cdir);
     MakeDirs(cdir);
     snprintf(path, sizeof(path), "%s" SEP "build.log", sBuild.outDir);
     sBuild.log = fopen(path, "w");
-    BuildLog("rom code %s\n", code);
+    BuildLog("rom code %s%s%s\n", code, variant[0] != '\0' ? " " : "", variant);
     /* the translation: most of the time with TinyCC, little of it with an optimising compiler */
     sBuild.split = env != NULL && env[0] != '\0' ? 120 : 800;
     if (!rh_translate(sBuild.rom, data, cdir, TranslateProgress, NULL, (volatile int *)&sBuild.cancel.value, hash, err,
@@ -614,8 +675,7 @@ static int BuildRun(void *unused)
         goto stopped;
     }
     BuildLog("translation %s, %.1f s\n", hash, (SDL_GetTicks() - t0) / 1000.0);
-    snprintf(path, sizeof(path), "%s" SEP "expected_c.sha1", data);
-    if (FileWord(path, want, sizeof(want)) && strcmp(want, hash) != 0) {
+    if (ExpectedC(data, code, want, sizeof(want)) && strcmp(want, hash) != 0) {
         BuildFail("The translation of this ROM is not the one this version was made with (%.12s).", hash);
         goto stopped;
     }
@@ -692,7 +752,7 @@ void Frontend_GameBuildStart(const char *rom, const char *modulePath)
     snprintf(sBuild.outDir, sizeof(sBuild.outDir), "%s", modulePath);
     slash = strrchr(sBuild.outDir, SEP[0]);
     if (slash != NULL) *slash = '\0';
-    snprintf(sBuild.text, sizeof(sBuild.text), "Starting");
+    snprintf(sBuild.text, sizeof(sBuild.text), "%s", Frontend_Text("Starting"));
     sBuild.msg[0] = '\0';
     sBuild.ok = FALSE;
     SDL_AtomicSet(&sBuild.done, 0);
@@ -700,7 +760,7 @@ void Frontend_GameBuildStart(const char *rom, const char *modulePath)
     SDL_AtomicSet(&sBuild.permille, 0);
     sBuild.thread = SDL_CreateThread(BuildRun, "game build", NULL);
     if (sBuild.thread == NULL) {
-        snprintf(sBuild.msg, sizeof(sBuild.msg), "The build could not be started.");
+        snprintf(sBuild.msg, sizeof(sBuild.msg), "%s", Frontend_Text("The build could not be started."));
         SDL_AtomicSet(&sBuild.done, 1);
     }
 }
@@ -712,8 +772,12 @@ int Frontend_GameBuildPoll(float *progress, char *text, size_t n)
     if (text != NULL && n > 0 && sBuild.lock != NULL) {
         SDL_LockMutex(sBuild.lock);
         if (!done) snprintf(text, n, "%s", sBuild.text);
-        else if (sBuild.ok) snprintf(text, n, "Done");
-        else snprintf(text, n, "%s (the build's log: %s" SEP "build.log)", sBuild.msg, sBuild.outDir);
+        else if (sBuild.ok) snprintf(text, n, "%s", Frontend_Text("Done"));
+        else {
+            char log[1200];
+            snprintf(log, sizeof(log), "%s" SEP "build.log", sBuild.outDir);
+            snprintf(text, n, Frontend_Text("%s (the build's log: %s)"), sBuild.msg, log);
+        }
         SDL_UnlockMutex(sBuild.lock);
     }
     if (!done) return -1;

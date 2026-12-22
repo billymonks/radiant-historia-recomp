@@ -214,9 +214,35 @@ const char *Frontend_ScreenshotDir(void) {
 
 /* ---- The check ---- */
 
-#define RH_USA_SHA1 "fa6d2b0e786ed196a911e9036e86d55027cf0fe2"
+/* The images the port knows, by the SHA-1 of the whole file: the USA cartridge, then the patched
+ * ones it covers (game_data/variants.txt, which lists them by their program code instead). */
+static const struct {
+    const char *sha1, *what;
+} kImages[] = {
+    {"fa6d2b0e786ed196a911e9036e86d55027cf0fe2", "Radiant Historia (USA)"},
+    {"5fb22563ee2b1f0f8b88458cb52c0efa6e3a7528", "Radiant Historia (USA), Spanish (Tales-Tra 1.1)"},
+    {"bb3d0f3ff4cd28474df98322ebd33a099d9471fb",
+     "Radiant Historia (USA), Spanish (Tales-Tra 1.1, antipiracy fix)"},
+};
 
-int Frontend_CheckRom(const char *path, BOOL full, char *msg, size_t n) {
+/* What kImages calls the file with that SHA-1, or NULL */
+static const char *KnownImage(const char *hex) {
+    size_t i;
+    for (i = 0; i < sizeof(kImages) / sizeof(kImages[0]); i++)
+        if (strcmp(kImages[i].sha1, hex) == 0) return kImages[i].what;
+    return NULL;
+}
+
+static void SetMsg(FrontendMsg *m, const char *fmt, const char *arg) {
+    m->fmt = fmt;
+    snprintf(m->arg, sizeof(m->arg), "%s", arg);
+}
+
+void Frontend_MsgText(const FrontendMsg *m, char *out, size_t n) {
+    snprintf(out, n, Frontend_Text(m->fmt != NULL ? m->fmt : ""), Frontend_Text(m->arg));
+}
+
+int Frontend_CheckRom(const char *path, BOOL full, FrontendMsg *msg) {
     static u8 chunk[1 << 20];
     u8 header[0x10];
     FILE *f;
@@ -225,22 +251,22 @@ int Frontend_CheckRom(const char *path, BOOL full, char *msg, size_t n) {
     size_t got;
 
     if (path == NULL || path[0] == '\0') {
-        snprintf(msg, n, "No ROM selected.");
+        SetMsg(msg, "No ROM selected.", "");
         return FRONTEND_ROM_BAD;
     }
     f = fopen(path, "rb");
     if (f == NULL) {
-        snprintf(msg, n, "Cannot open the file.");
+        SetMsg(msg, "Cannot open the file.", "");
         return FRONTEND_ROM_BAD;
     }
     if (fread(header, 1, sizeof(header), f) != sizeof(header) || memcmp(header + 0x0C, "BRJE", 4) != 0) {
         fclose(f);
-        snprintf(msg, n, "Not Radiant Historia (USA): its game code is not BRJE.");
+        SetMsg(msg, "Not Radiant Historia (USA): its game code is not BRJE.", "");
         return FRONTEND_ROM_BAD;
     }
     if (!full) {
         fclose(f);
-        snprintf(msg, n, "Radiant Historia (USA).");
+        SetMsg(msg, "Radiant Historia (USA).", "");
         return FRONTEND_ROM_HEADER;
     }
     sha1_init(&s);
@@ -248,14 +274,12 @@ int Frontend_CheckRom(const char *path, BOOL full, char *msg, size_t n) {
     while ((got = fread(chunk, 1, sizeof(chunk), f)) > 0) sha1_update(&s, chunk, got);
     fclose(f);
     sha1_final(&s, hex);
-    if (strcmp(hex, RH_USA_SHA1) == 0) {
-        snprintf(msg, n, "Radiant Historia (USA), verified.");
+    if (KnownImage(hex) != NULL) {
+        SetMsg(msg, "%s, verified.", KnownImage(hex));
         return FRONTEND_ROM_VERIFIED;
     }
-    snprintf(msg, n,
-             "Radiant Historia (USA) by its header, but not the expected dump (SHA-1 %s). "
-             "It may not run correctly.",
-             hex);
+    SetMsg(msg, "Radiant Historia (USA) by its header, but not the expected dump (SHA-1 %s). "
+                "It may not run correctly.", hex);
     return FRONTEND_ROM_HEADER;
 }
 
@@ -270,7 +294,7 @@ static struct {
     SDL_atomic_t done, cancel;
     volatile u64 pos, size;
     int result;
-    char msg[600];
+    FrontendMsg msg;
 } sJob;
 
 static int RomJobRun(void *unused) {
@@ -284,13 +308,13 @@ static int RomJobRun(void *unused) {
     sJob.result = FRONTEND_ROM_BAD;
     f = fopen(sJob.path, "rb");
     if (f == NULL) {
-        snprintf(sJob.msg, sizeof(sJob.msg), "Cannot open the file.");
+        SetMsg(&sJob.msg, "Cannot open the file.", "");
         goto out;
     }
     if (fseek(f, 0, SEEK_END) == 0) sJob.size = (u64)ftell(f);
     fseek(f, 0, SEEK_SET);
     if (fread(header, 1, sizeof(header), f) != sizeof(header) || memcmp(header + 0x0C, "BRJE", 4) != 0) {
-        snprintf(sJob.msg, sizeof(sJob.msg), "Not Radiant Historia (USA): its game code is not BRJE.");
+        SetMsg(&sJob.msg, "Not Radiant Historia (USA): its game code is not BRJE.", "");
         goto out;
     }
     if (sJob.copy) {
@@ -307,18 +331,16 @@ static int RomJobRun(void *unused) {
         sJob.pos += got;
     }
     if (ferror(f)) {
-        snprintf(sJob.msg, sizeof(sJob.msg), "The file could not be read to its end.");
+        SetMsg(&sJob.msg, "The file could not be read to its end.", "");
         goto out;
     }
     sha1_final(&s, hex);
-    if (strcmp(hex, RH_USA_SHA1) == 0) {
-        snprintf(sJob.msg, sizeof(sJob.msg), "Radiant Historia (USA), verified.");
+    if (KnownImage(hex) != NULL) {
+        SetMsg(&sJob.msg, "%s, verified.", KnownImage(hex));
         sJob.result = FRONTEND_ROM_VERIFIED;
     } else {
-        snprintf(sJob.msg, sizeof(sJob.msg),
-                 "Radiant Historia (USA) by its header, but not the expected dump (SHA-1 %s). "
-                 "It may not run correctly.",
-                 hex);
+        SetMsg(&sJob.msg, "Radiant Historia (USA) by its header, but not the expected dump (SHA-1 %s). "
+                          "It may not run correctly.", hex);
         sJob.result = FRONTEND_ROM_HEADER;
     }
 out:
@@ -359,30 +381,44 @@ void Frontend_RomJobStart(const char *path) {
     if (sJob.thread == NULL) RomJobRun(NULL); /* no thread: here, all at once */
 }
 
-int Frontend_RomJobPoll(float *progress, char *msg, size_t n) {
+int Frontend_RomJobPoll(float *progress, FrontendMsg *msg) {
     if (!sJob.active) return FRONTEND_ROM_BAD;
     if (!SDL_AtomicGet(&sJob.done)) {
         if (progress != NULL) *progress = sJob.size ? (float)((double)sJob.pos / (double)sJob.size) : 0.0f;
         return -1;
     }
     if (progress != NULL) *progress = 1.0f;
-    if (msg != NULL) snprintf(msg, n, "%s", sJob.msg);
+    if (msg != NULL) *msg = sJob.msg;
     return sJob.result;
 }
 
 /* ---- The file dialog ---- */
 
 #ifdef _WIN32
+static int Wide(const char *text, wchar_t *out, int n) {
+    int len = MultiByteToWideChar(CP_UTF8, 0, text, -1, out, n);
+    return len > 0 ? len : 1; /* with its NUL */
+}
+
 int Frontend_PickRomFile(char *out, size_t n) {
-    wchar_t file[MAX_PATH * 4] = L"";
+    wchar_t file[MAX_PATH * 4] = L"", filter[200] = L"", title[100] = L"";
+    char text[80];
+    int at = 0;
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = GetActiveWindow();
-    ofn.lpstrFilter = L"Nintendo DS ROM (*.nds)\0*.nds\0All files (*.*)\0*.*\0";
+    snprintf(text, sizeof(text), "%s (*.nds)", Frontend_Text("Nintendo DS ROM"));
+    at += Wide(text, filter + at, 80);
+    at += Wide("*.nds", filter + at, 8);
+    snprintf(text, sizeof(text), "%s (*.*)", Frontend_Text("All files"));
+    at += Wide(text, filter + at, 80);
+    Wide("*.*", filter + at, 8); /* a second NUL ends the list */
+    Wide(Frontend_Text("Select your Radiant Historia (USA) ROM"), title, 100);
+    ofn.lpstrFilter = filter;
     ofn.lpstrFile = file;
     ofn.nMaxFile = (DWORD)(sizeof(file) / sizeof(file[0]));
-    ofn.lpstrTitle = L"Select your Radiant Historia (USA) ROM";
+    ofn.lpstrTitle = title;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return 0;
     /* UTF-8: the process's code page (rh_pc.manifest), so fopen takes it */
@@ -403,14 +439,17 @@ static int RunPicker(const char *cmd, char *out, size_t n) {
 
 int Frontend_PickRomFile(char *out, size_t n) {
     /* zenity (GNOME), then kdialog (KDE); -1: neither is there, the launcher asks for a path */
-    if (system("command -v zenity >/dev/null 2>&1") == 0)
-        return RunPicker("zenity --file-selection --title='Select your Radiant Historia (USA) ROM' "
-                         "--file-filter='Nintendo DS ROM | *.nds' --file-filter='All files | *' 2>/dev/null",
-                         out, n);
-    if (system("command -v kdialog >/dev/null 2>&1") == 0)
-        return RunPicker("kdialog --title 'Select your Radiant Historia (USA) ROM' --getopenfilename . "
-                         "'*.nds|Nintendo DS ROM' 2>/dev/null",
-                         out, n);
+    const char *title = Frontend_Text("Select your Radiant Historia (USA) ROM"), *rom = Frontend_Text("Nintendo DS ROM");
+    char cmd[400];
+    if (system("command -v zenity >/dev/null 2>&1") == 0) {
+        snprintf(cmd, sizeof(cmd), "zenity --file-selection --title='%s' --file-filter='%s | *.nds' --file-filter='%s | *' 2>/dev/null",
+                 title, rom, Frontend_Text("All files"));
+        return RunPicker(cmd, out, n);
+    }
+    if (system("command -v kdialog >/dev/null 2>&1") == 0) {
+        snprintf(cmd, sizeof(cmd), "kdialog --title '%s' --getopenfilename . '*.nds|%s' 2>/dev/null", title, rom);
+        return RunPicker(cmd, out, n);
+    }
     return -1;
 }
 #endif

@@ -110,6 +110,14 @@ Bytes read_file(const std::string &path)
     return out;
 }
 
+bool file_exists(const std::string &path)
+{
+    FILE *f = fopen(path.c_str(), "rb");
+    if (f == NULL) return false;
+    fclose(f);
+    return true;
+}
+
 /* The lines of a text file without their ends, as Python's str.splitlines. */
 std::vector<std::string> read_lines(const std::string &path)
 {
@@ -223,6 +231,8 @@ struct Translation {
     int last;
     /* the code (the images point into these) */
     Bytes arm9, itcm, arm7;
+    /* the image's program code: the SHA-1 of its ARM9 and ARM7 as it stores them */
+    std::string codeSha;
     /* what was written: name -> contents */
     std::map<std::string, std::string> written;
 
@@ -278,6 +288,10 @@ struct Translation {
                   fseek(f, (long)a7_off, SEEK_SET) == 0 && fread(&arm7[0], 1, a7_size, f) == a7_size;
         fclose(f);
         if (!ok) throw Stop(path + " ends before its programs do");
+        Sha1 code;
+        code.update(&raw[0], raw.size());
+        code.update(&arm7[0], arm7.size());
+        codeSha = code.hex();
         /* the module parameters: autoload list start and end, autoload data start, bss
          * start and end, the end of the compressed image (0: not compressed), the SDK
          * version, then the mark */
@@ -571,6 +585,29 @@ struct Translation {
                 throw Stop("hooks.txt: expected hook ADDR or patch ADDR EXIT... in: " + lines[i]);
             if (w[0] == "hook") G->HOST_HOOKS.insert(key(9, at[0]));
             else G->PATCHES[key(9, at[0])] = std::vector<A>(at.begin() + 1, at.end());
+        }
+
+        /* load_variant: what the function list does not say about a patched image */
+        if (file_exists(path_join(dataDir, "variants.txt"))) {
+            bool want = false;
+            lines = read_lines(path_join(dataDir, "variants.txt"));
+            for (size_t i = 0; i < lines.size(); i++) {
+                std::vector<std::string> w = split(lines[i].substr(0, lines[i].find('#')));
+                if (w.empty()) continue;
+                if (w[0] == "code" && w.size() == 2) {
+                    std::string h = w[1];
+                    for (size_t k = 0; k < h.size(); k++) h[k] = (char)tolower((unsigned char)h[k]);
+                    want = h == codeSha;
+                } else if (w[0] == "name") {
+                    /* for the launcher */
+                } else if (w[0] == "range" && w.size() == 4) {
+                    if (want)
+                        G->EXTRA_CODE[key(9, (A)strtoull(w[1].c_str(), NULL, 16))].push_back(
+                            std::make_pair((A)strtoull(w[2].c_str(), NULL, 16), (A)strtoull(w[3].c_str(), NULL, 16)));
+                } else {
+                    throw Stop("variants.txt: expected code SHA1, name TEXT or range FUNC AT SIZE in: " + lines[i]);
+                }
+            }
         }
 
         stage(0.68, "Reading the game's code");

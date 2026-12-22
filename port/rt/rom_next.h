@@ -1,3 +1,8 @@
+#ifdef RT_ROM_NEXT_FILE
+/* This build is of another image, and has the table of that one: port/dc/Makefile names
+ * it after the image's code (tools/dc_romnext.py --map, --code). The USA dump's is below. */
+#include RT_ROM_NEXT_FILE
+#else
 /* Made by tools/dc_romnext.py from 12 traces (10163 jumps): for the block of a jump, the two
  * blocks that most often were the next jump (port/rt/boot.c). */
 static const u16 kRomNext[][3] = {
@@ -349,3 +354,4 @@ static const u16 kRomNext[][3] = {
     {2514, 30, 65535},
     {0xFFFF, 0xFFFF, 0xFFFF},
 };
+#endif

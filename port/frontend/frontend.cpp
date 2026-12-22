@@ -60,7 +60,8 @@ struct Ui {
     /* launcher */
     char rom[1024];
     int romState;
-    char romMsg[512];
+    FrontendMsg romMsg;
+    bool romBefore; /* romMsg is why the ROM of the last run cannot be used */
     bool romHashPending;
     bool start, exit;
     bool pathPrompt;
@@ -68,7 +69,7 @@ struct Ui {
     char pendingRom[1024];
     int pendingState; /* -1 while the check runs (Frontend_RomJob*) */
     float pendingProgress;
-    char pendingMsg[512];
+    FrontendMsg pendingMsg;
     bool openRomPopup;
     /* the game module's build (RH_GAME_MODULE): -1 while it runs, 0 failed */
     bool openBuildPopup;
@@ -100,6 +101,8 @@ struct Ui {
 };
 
 Ui ui;
+
+const char *T(const char *en) { return Frontend_Text(en); }
 
 #ifndef RH_PC_VERSION
 #define RH_PC_VERSION "unknown"
@@ -296,11 +299,17 @@ int EventHook(const SDL_Event *e) {
 
 float Px() { return ImGui::GetFontSize(); }
 
+/* A button's width: ems, or more if its text needs it */
+float BtnW(float ems, const char *text) {
+    float w = Px() * ems, need = ImGui::CalcTextSize(text).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    return need > w ? need : w;
+}
+
 bool Combo(const char *label, int *v, const char *const *items, int n) {
     bool changed = false;
-    if (ImGui::BeginCombo(label, items[*v])) {
+    if (ImGui::BeginCombo(T(label), T(items[*v]))) {
         for (int i = 0; i < n; i++) {
-            if (ImGui::Selectable(items[i], i == *v)) {
+            if (ImGui::Selectable(T(items[i]), i == *v)) {
                 changed = i != *v;
                 *v = i;
             }
@@ -313,7 +322,7 @@ bool Combo(const char *label, int *v, const char *const *items, int n) {
 
 bool Check(const char *label, BOOL *v) {
     bool b = *v != 0;
-    if (!ImGui::Checkbox(label, &b)) return false;
+    if (!ImGui::Checkbox(T(label), &b)) return false;
     *v = b ? TRUE : FALSE;
     return true;
 }
@@ -330,11 +339,12 @@ void FullWindow(const char *name) {
 /* ---- The launcher ---- */
 
 /* The ROM checked: its copy in the app's folder kept, and used from there */
-void UseRom(int state, const char *msg) {
+void UseRom(int state, const FrontendMsg *msg) {
     char path[1100];
     Frontend_RomJobFinish(TRUE, path, sizeof(path));
     snprintf(ui.rom, sizeof(ui.rom), "%s", path);
-    snprintf(ui.romMsg, sizeof(ui.romMsg), "%s", msg);
+    ui.romMsg = *msg;
+    ui.romBefore = false;
     ui.romState = state;
     snprintf(ui.edit.rom, sizeof(ui.edit.rom), "%s", path);
     Apply();
@@ -365,64 +375,66 @@ void PickRom() {
 
 void RomPopups() {
     if (ui.openRomPopup) {
-        ImGui::OpenPopup("ROM check");
+        ImGui::OpenPopup(T("ROM check"));
         ui.openRomPopup = false;
     }
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.7f, 0));
-    if (ImGui::BeginPopupModal("ROM check", NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+    if (ImGui::BeginPopupModal(T("ROM check"), NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        char msg[600];
         ImGui::TextWrapped("%s", ui.pendingRom);
         ImGui::Separator();
         if (ui.pendingState < 0)
-            ui.pendingState = Frontend_RomJobPoll(&ui.pendingProgress, ui.pendingMsg, sizeof(ui.pendingMsg));
+            ui.pendingState = Frontend_RomJobPoll(&ui.pendingProgress, &ui.pendingMsg);
+        Frontend_MsgText(&ui.pendingMsg, msg, sizeof(msg));
         if (ui.pendingState < 0) {
-            ImGui::TextUnformatted("Checking the ROM...");
+            ImGui::TextUnformatted(T("Checking the ROM..."));
             ImGui::ProgressBar(ui.pendingProgress, ImVec2(-1, 0));
-            if (ImGui::Button("Cancel")) {
+            if (ImGui::Button(T("Cancel"))) {
                 Frontend_RomJobFinish(FALSE, NULL, 0);
                 ImGui::CloseCurrentPopup();
             }
         } else if (ui.pendingState == FRONTEND_ROM_VERIFIED) {
-            UseRom(ui.pendingState, ui.pendingMsg);
+            UseRom(ui.pendingState, &ui.pendingMsg);
             ImGui::CloseCurrentPopup();
         } else if (ui.pendingState == FRONTEND_ROM_HEADER) {
-            ImGui::TextWrapped("%s", ui.pendingMsg);
-            if (ImGui::Button("Use it anyway")) {
-                UseRom(ui.pendingState, ui.pendingMsg);
+            ImGui::TextWrapped("%s", msg);
+            if (ImGui::Button(T("Use it anyway"))) {
+                UseRom(ui.pendingState, &ui.pendingMsg);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Choose another")) {
+            if (ImGui::Button(T("Choose another"))) {
                 Frontend_RomJobFinish(FALSE, NULL, 0);
                 ImGui::CloseCurrentPopup();
             }
         } else {
             Frontend_RomJobFinish(FALSE, NULL, 0);
-            ImGui::TextWrapped("%s", ui.pendingMsg);
-            if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+            ImGui::TextWrapped("%s", msg);
+            if (ImGui::Button(T("OK"))) ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
 
     if (ui.pathPrompt) {
-        ImGui::OpenPopup("ROM path");
+        ImGui::OpenPopup(T("ROM path"));
         ui.pathPrompt = false;
     }
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.8f, 0));
-    if (ImGui::BeginPopupModal("ROM path", NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::TextWrapped("No file dialog was found (zenity or kdialog). Type the path of your Radiant "
-                           "Historia (USA) .nds file:");
+    if (ImGui::BeginPopupModal(T("ROM path"), NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextWrapped("%s", T("No file dialog was found (zenity or kdialog). Type the path of your Radiant "
+                                 "Historia (USA) .nds file:"));
         ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool ok = ImGui::InputText("##path", ui.pathBuf, sizeof(ui.pathBuf), ImGuiInputTextFlags_EnterReturnsTrue);
-        if (ImGui::Button("OK") || ok) {
+        if (ImGui::Button(T("OK")) || ok) {
             CheckRom(ui.pathBuf);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(T("Cancel"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
@@ -452,24 +464,24 @@ void StartGame() {
 
 void BuildPopup() {
     if (ui.openBuildPopup) {
-        ImGui::OpenPopup("Preparing game");
+        ImGui::OpenPopup(T("Preparing game"));
         ui.openBuildPopup = false;
     }
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.7f, 0));
-    if (ImGui::BeginPopupModal("Preparing game", NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+    if (ImGui::BeginPopupModal(T("Preparing game"), NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
         if (ui.buildState < 0)
             ui.buildState = Frontend_GameBuildPoll(&ui.buildProgress, ui.buildText, sizeof(ui.buildText));
         if (ui.buildState < 0) {
             char pct[16];
-            ImGui::TextWrapped("The game's program is being translated from your ROM for this computer. This is "
-                               "done once, and takes a few seconds.");
+            ImGui::TextWrapped("%s", T("The game's program is being translated from your ROM for this computer. This is "
+                                     "done once, and takes a few seconds."));
             ImGui::Spacing();
-            ImGui::Text("%s...", ui.buildText[0] ? ui.buildText : "Starting");
+            ImGui::Text("%s...", ui.buildText[0] ? ui.buildText : T("Starting"));
             snprintf(pct, sizeof(pct), "%d%%", (int)(ui.buildProgress * 100.0f));
             ImGui::ProgressBar(ui.buildProgress, ImVec2(-1, 0), pct);
-            if (ImGui::Button("Cancel")) {
+            if (ImGui::Button(T("Cancel"))) {
                 Frontend_GameBuildFinish();
                 ImGui::CloseCurrentPopup();
             }
@@ -479,9 +491,9 @@ void BuildPopup() {
             ImGui::CloseCurrentPopup();
         } else {
             Frontend_GameBuildFinish();
-            ImGui::TextWrapped("The game could not be prepared.");
+            ImGui::TextWrapped("%s", T("The game could not be prepared."));
             ImGui::TextWrapped("%s", ui.buildText);
-            if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+            if (ImGui::Button(T("OK"))) ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
@@ -490,6 +502,25 @@ void BuildPopup() {
 void StartGame() { ui.start = true; }
 void BuildPopup() {}
 #endif
+
+/* each language by its own name; the ID the same in all, so the focus stays */
+void LanguageCombo(float w) {
+    static const char *const kNames[] = {"English", "Español"};
+    int lang = Frontend_Language();
+    char label[64];
+    snprintf(label, sizeof(label), "%s###language", T("Language"));
+    ImGui::SetNextItemWidth(w);
+    if (!ImGui::BeginCombo(label, kNames[lang - PORT_LANGUAGE_ENGLISH])) return;
+    for (int l = PORT_LANGUAGE_ENGLISH; l <= PORT_LANGUAGE_SPANISH; l++) {
+        if (ImGui::Selectable(kNames[l - PORT_LANGUAGE_ENGLISH], l == lang)) {
+            ui.edit.language = l;
+            Apply();
+            Save();
+        }
+        if (l == lang) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+}
 
 void LauncherScreen() {
     FullWindow("##launcher");
@@ -503,28 +534,33 @@ void LauncherScreen() {
     if (!canStart) ImGui::BeginDisabled();
     /* (RH_LAUNCHER_START: Start Game pressed as soon as it can be, for a test of what follows) */
     static bool autoStart = getenv("RH_LAUNCHER_START") != NULL;
-    bool pressed = ImGui::Button("Start Game", ImVec2(bw, 0));
+    bool pressed = ImGui::Button(T("Start Game"), ImVec2(bw, 0));
     if (autoStart && canStart) pressed = true, autoStart = false;
     if (pressed) StartGame();
     if (!canStart) ImGui::EndDisabled();
     if (ui.focusFirst && !canStart) ImGui::SetKeyboardFocusHere();
-    if (ImGui::Button(ui.rom[0] ? "Change ROM..." : "Select ROM...", ImVec2(bw, 0))) PickRom();
-    if (ImGui::Button("Settings", ImVec2(bw, 0))) {
+    if (ImGui::Button(T(ui.rom[0] ? "Change ROM..." : "Select ROM..."), ImVec2(bw, 0))) PickRom();
+    if (ImGui::Button(T("Settings"), ImVec2(bw, 0))) {
         ui.settingsFrom = SCREEN_LAUNCHER;
         ui.screen = SCREEN_SETTINGS;
         ui.focusFirst = true;
     }
-    if (ImGui::Button("Exit", ImVec2(bw, 0))) ui.exit = true;
+    if (ImGui::Button(T("Exit"), ImVec2(bw, 0))) ui.exit = true;
+    ImGui::Spacing();
+    LanguageCombo(bw);
     if (ui.screen == SCREEN_LAUNCHER && !ui.romHashPending) ui.focusFirst = false;
 
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::PushTextWrapPos(0.0f);
     if (ui.rom[0] == '\0') {
-        ImGui::TextDisabled("ROM: none selected");
+        ImGui::TextDisabled("%s", T("ROM: none selected"));
     } else {
         ImGui::TextDisabled("ROM: %s", ui.rom);
-        ImGui::TextDisabled("%s", ui.romHashPending ? "Checking..." : ui.romMsg);
+        char msg[600], line[700];
+        Frontend_MsgText(&ui.romMsg, msg, sizeof(msg));
+        snprintf(line, sizeof(line), ui.romBefore ? T("The ROM chosen before cannot be used: %s") : "%s", msg);
+        ImGui::TextDisabled("%s", ui.romHashPending ? T("Checking...") : line);
     }
     ImGui::PopTextWrapPos();
 
@@ -564,7 +600,7 @@ const char *PadLabel(const char *name, char *buf, size_t n) {
         part[len] = '\0';
         const char *label = part;
         for (size_t i = 0; i < sizeof(kLabels) / sizeof(kLabels[0]); i++)
-            if (strcmp(part, kLabels[i].name) == 0) label = kLabels[i].label;
+            if (strcmp(part, kLabels[i].name) == 0) label = T(kLabels[i].label);
         size_t used = strlen(buf);
         snprintf(buf + used, n - used, "%s%s", k ? " + " : "", label);
     }
@@ -576,18 +612,18 @@ void BindButton(int action, int slot, float w) {
     const char *name = slot < 2 ? ui.edit.bind.key[action][slot] : ui.edit.bind.pad[action][slot - 2];
     char label[96], shown[64];
     if (ui.capture == id) {
-        snprintf(label, sizeof(label), "%s##b%d", slot < 2 ? "Press a key..." : "Press a button...", id);
+        snprintf(label, sizeof(label), "%s##b%d", T(slot < 2 ? "Press a key..." : "Press a button..."), id);
     } else if (name[0] == '\0') {
         snprintf(label, sizeof(label), "-##b%d", id);
     } else {
-        snprintf(label, sizeof(label), "%s##b%d", slot < 2 ? name : PadLabel(name, shown, sizeof(shown)), id);
+        snprintf(label, sizeof(label), "%s##b%d", slot < 2 ? Frontend_KeyText(name) : PadLabel(name, shown, sizeof(shown)), id);
     }
     if (ui.capture == id) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
     if (ImGui::Button(label, ImVec2(w, 0)) && ui.capture < 0) {
         ui.capture = id;
         ui.captureStart = SDL_GetTicks();
     }
-    ImGui::SetItemTooltip("Click, then press a key or button. Right-click or Delete clears.");
+    ImGui::SetItemTooltip("%s", T("Click, then press a key or button. Right-click or Delete clears."));
     if (ui.capture == id) ImGui::PopStyleColor();
     /* right-click, Delete, or the pad's top face button: unbound */
     if (ui.capture < 0 && (ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
@@ -609,7 +645,7 @@ void LayoutCombo() {
         Port_DefaultFaceBindings(&ui.edit.bind, ui.edit.xboxButtons);
         Apply();
     }
-    if (ui.settingsFrom == SCREEN_PAUSE) ImGui::SetItemTooltip("The game's X/Y labels change on the next start.");
+    if (ui.settingsFrom == SCREEN_PAUSE) ImGui::SetItemTooltip("%s", T("The game's X/Y labels change on the next start."));
 }
 
 void GeneralTab() {
@@ -617,7 +653,7 @@ void GeneralTab() {
     Check("Background gamepad input", &ui.edit.backgroundInput) && (Apply(), true);
     Check("Pause when in background", &ui.edit.pauseUnfocused) && (Apply(), true);
     Check("Show FPS", &ui.edit.showFps) && (Apply(), true);
-    ImGui::SetItemTooltip("Shows the frame rate while playing.");
+    ImGui::SetItemTooltip("%s", T("Shows the frame rate while playing."));
     int ff = ui.edit.fastForwardToggle ? 1 : 0;
     const char *ffItems[] = {"Hold", "Toggle"};
     ImGui::SetNextItemWidth(Px() * 10);
@@ -630,36 +666,36 @@ void GeneralTab() {
 void ControlsTab() {
     LayoutCombo();
     ImGui::SameLine();
-    if (ImGui::Button("Reset keyboard")) {
+    if (ImGui::Button(T("Reset keyboard"))) {
         PortBindings d;
         Port_DefaultBindings(&d, ui.edit.xboxButtons);
         memcpy(ui.edit.bind.key, d.key, sizeof(d.key));
         Apply();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Reset gamepad")) {
+    if (ImGui::Button(T("Reset gamepad"))) {
         PortBindings d;
         Port_DefaultBindings(&d, ui.edit.xboxButtons);
         memcpy(ui.edit.bind.pad, d.pad, sizeof(d.pad));
         Apply();
     }
     if (ImGui::BeginTable("binds", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 1.3f);
-        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Key 2", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Pad", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-        ImGui::TableSetupColumn("Pad 2", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, Frontend_Language() == PORT_LANGUAGE_SPANISH ? 1.35f : 1.3f);
+        ImGui::TableSetupColumn(T("Key"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(T("Key 2"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(T("Pad"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn(T("Pad 2"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
         ImGui::TableHeadersRow();
         for (int a = 0; a < PORT_ACT_COUNT; a++) {
             if (a == PORT_ACT_FIRST_HOTKEY) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Hotkeys");
+                ImGui::TextDisabled("%s", T("Hotkeys"));
             }
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(Port_ActionLabel((PortAction)a));
+            ImGui::TextUnformatted(T(Port_ActionLabel((PortAction)a)));
             for (int s = 0; s < 4; s++) {
                 ImGui::TableSetColumnIndex(s + 1);
                 BindButton(a, s, -FLT_MIN);
@@ -695,9 +731,9 @@ void GraphicsTab() {
         if (kRendApi[r] >= 0) ui.edit.api = kRendApi[r];
         Apply();
     }
-    ImGui::SetItemTooltip("%s", hw ? "What draws the game's visuals." : "No graphics card renderer is available.");
+    ImGui::SetItemTooltip("%s", T(hw ? "What draws the game's visuals." : "No graphics card renderer is available."));
     if (ui.edit.renderer != PORT_RENDERER_SOFTWARE && ui.screen != SCREEN_NONE && GlGpu_Api() >= 0 && GlGpu_Api() != ui.edit.api)
-        ImGui::TextDisabled("In use: %s", kRendName[GlGpu_Api() + 1]);
+        ImGui::TextDisabled(T("In use: %s"), kRendName[GlGpu_Api() + 1]);
 
     static const CompositorLayout kModes[] = {COMPOSITOR_LAYOUT_TV, COMPOSITOR_LAYOUT_SIDE_BY_SIDE,
                                               COMPOSITOR_LAYOUT_STACKED, COMPOSITOR_LAYOUT_SINGLE};
@@ -732,7 +768,7 @@ void GraphicsTab() {
             Apply();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s", !tvMode ? "TV mode only." : "The shape of the picture.");
+            ImGui::SetTooltip("%s", T(!tvMode ? "TV mode only." : "The shape of the picture."));
         if (!tvMode) ImGui::EndDisabled();
 
         /* where a wide screen's HUD goes: the middle 4:3, or the wide view's edges */
@@ -746,8 +782,8 @@ void GraphicsTab() {
             Apply();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s", !wide ? "Wide aspect ratios only."
-                                    : u == 0 ? "The HUD stays in the middle." : "The HUD at the screen's edges.");
+            ImGui::SetTooltip("%s", T(!wide ? "Wide aspect ratios only."
+                                      : u == 0 ? "The HUD stays in the middle." : "The HUD at the screen's edges."));
         if (!wide) ImGui::EndDisabled();
     }
 
@@ -758,10 +794,10 @@ void GraphicsTab() {
         ui.edit.tvScale = ui.edit.internalScale = rv; /* both renderers' (0: auto) */
         Apply();
     }
-    ImGui::SetItemTooltip("%s", ui.edit.renderer != PORT_RENDERER_HARDWARE ? "Software: TV mode only."
-                                : rv == 0 ? "Auto: the game's internal resolution follows the size of the window."
-                                : rv == 1 ? "Original: the game's original 240p resolution."
-                                          : "The game's internal resolution.");
+    ImGui::SetItemTooltip("%s", T(ui.edit.renderer != PORT_RENDERER_HARDWARE ? "Software: TV mode only."
+                                  : rv == 0 ? "Auto: the game's internal resolution follows the size of the window."
+                                  : rv == 1 ? "Original: the game's original 240p resolution."
+                                            : "The game's internal resolution."));
     const char *down[] = {"Off", "2x", "4x"};
     int dv = ui.edit.downsample >= 4 ? 2 : ui.edit.downsample >= 2 ? 1 : 0;
     ImGui::SetNextItemWidth(w);
@@ -769,8 +805,9 @@ void GraphicsTab() {
         ui.edit.downsample = dv == 2 ? 4 : dv == 1 ? 2 : 1;
         Apply();
     }
-    ImGui::SetItemTooltip(ui.edit.renderer == PORT_RENDERER_HARDWARE ? "Renders larger and scales down. Disabled when resolution is set to Auto."
-                                                                     : "Software: TV mode only.");
+    ImGui::SetItemTooltip("%s", T(ui.edit.renderer == PORT_RENDERER_HARDWARE
+                                      ? "Renders larger and scales down. Disabled when resolution is set to Auto."
+                                      : "Software: TV mode only."));
     /* anti-aliasing: the hardware renderer's alone (greyed out with the software one) */
     const bool sw = ui.edit.renderer == PORT_RENDERER_SOFTWARE;
     if (sw) ImGui::BeginDisabled();
@@ -782,10 +819,10 @@ void GraphicsTab() {
         Apply();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", sw ? "Hardware renderer only." : "Smooths 3D edges.");
+        ImGui::SetTooltip("%s", T(sw ? "Hardware renderer only." : "Smooths 3D edges."));
     Check("FXAA", &ui.edit.fxaa) && (Apply(), true);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", sw ? "Hardware renderer only." : "Smooths the whole 3D picture.");
+        ImGui::SetTooltip("%s", T(sw ? "Hardware renderer only." : "Smooths the whole 3D picture."));
     /* fsr: the 3D rendered smaller and scaled up with AMD FSR */
     const char *fsr[] = {"Off", "Quality", "Performance"};
     int fsrV = ui.edit.fsr < 0 ? 0 : ui.edit.fsr > 2 ? 2 : ui.edit.fsr;
@@ -795,7 +832,7 @@ void GraphicsTab() {
         Apply();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", sw ? "Hardware renderer only." : "Renders the 3D smaller and scales it up.");
+        ImGui::SetTooltip("%s", T(sw ? "Hardware renderer only." : "Renders the 3D smaller and scales it up."));
     const char *fsrVer[] = {"Auto", "FSR 1"};
     int fsrVerV = ui.edit.fsrVersion ? 1 : 0;
     if (ui.edit.fsr == 0) ImGui::BeginDisabled();
@@ -805,9 +842,9 @@ void GraphicsTab() {
         Apply();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("Auto uses the newest FSR available.");
+        ImGui::SetTooltip("%s", T("Auto uses the newest FSR available."));
     if (ui.edit.fsr == 0) ImGui::EndDisabled();
-    if (!sw && GlGpu_Upscaler()[0] != '\0') ImGui::TextDisabled("In use: AMD %s", GlGpu_Upscaler());
+    if (!sw && GlGpu_Upscaler()[0] != '\0') ImGui::TextDisabled(T("In use: AMD %s"), GlGpu_Upscaler());
     /* frame_rate: the 3D interpolated between the game's frames (0: the game's own) */
     const char *rates[] = {"Original", "60", "120", "144", "165", "240", "Display"};
     static const int rateVal[] = {0, 60, 120, 144, 165, 240, PORT_FRAMERATE_DISPLAY};
@@ -823,7 +860,7 @@ void GraphicsTab() {
         Apply();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", sw ? "Hardware renderer only." : "Sets the game's frame rate.");
+        ImGui::SetTooltip("%s", T(sw ? "Hardware renderer only." : "Sets the game's frame rate."));
     if (sw) ImGui::EndDisabled();
     /* the picture's scaling to the window: whole multiples (sharp), any size sharp, or any size
      * smoothed (integer_scale and linear in the settings) */
@@ -835,30 +872,30 @@ void GraphicsTab() {
         ui.edit.linearFilter = sv == 2;
         Apply();
     }
-    ImGui::SetItemTooltip("How the picture is scaled to the window.");
+    ImGui::SetItemTooltip("%s", T("How the picture is scaled to the window."));
     const char *filt[] = {"Off", "3D textures only (recommended)", "Everything"};
     int fv = ui.edit.textureFilter < 0 ? 0 : ui.edit.textureFilter > 2 ? 2 : ui.edit.textureFilter;
     /* wide enough for its longest option */
-    float fw = ImGui::CalcTextSize(filt[1]).x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    float fw = ImGui::CalcTextSize(T(filt[1])).x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
     ImGui::SetNextItemWidth(fw > w ? fw : w);
     if (Combo("Bilinear filtering", &fv, filt, 3)) {
         ui.edit.textureFilter = fv;
         Apply();
     }
-    ImGui::SetItemTooltip("Smooths 3D textures.");
+    ImGui::SetItemTooltip("%s", T("Smooths 3D textures."));
     Check("DS vertex rounding", &ui.edit.dsRounding) && (Apply(), true);
-    ImGui::SetItemTooltip("3D wobbles as on the DS.");
+    ImGui::SetItemTooltip("%s", T("3D wobbles as on the DS."));
     Check("Vsync", &ui.edit.vsync) && (Apply(), true);
     Check("Fullscreen", &ui.edit.fullscreen) && (Apply(), true);
 }
 
 void SoundTab() {
     ImGui::SetNextItemWidth(Px() * 14);
-    if (ImGui::SliderInt("Volume", &ui.edit.volume, 0, 100, "%d%%")) Apply();
+    if (ImGui::SliderInt(T("Volume"), &ui.edit.volume, 0, 100, "%d%%")) Apply();
     ImGui::SetNextItemWidth(Px() * 14);
-    if (ImGui::SliderInt("Music", &ui.edit.musicVolume, 0, 100, "%d%%")) Apply();
+    if (ImGui::SliderInt(T("Music"), &ui.edit.musicVolume, 0, 100, "%d%%")) Apply();
     ImGui::SetNextItemWidth(Px() * 14);
-    if (ImGui::SliderInt("Sound effects", &ui.edit.sfxVolume, 0, 100, "%d%%")) Apply();
+    if (ImGui::SliderInt(T("Sound effects"), &ui.edit.sfxVolume, 0, 100, "%d%%")) Apply();
 }
 
 void SettingsScreen() {
@@ -873,7 +910,7 @@ void SettingsScreen() {
     if (size.y > vp->WorkSize.y - 16.0f) size.y = vp->WorkSize.y - 16.0f;
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(size);
-    ImGui::Begin("Settings", NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+    ImGui::Begin(T("Settings"), NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                        ImGuiWindowFlags_NoScrollWithMouse);
     if (ui.capture < 0 && (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)))
@@ -885,7 +922,7 @@ void SettingsScreen() {
     if (ImGui::BeginTabBar("tabs")) {
         for (int t = 0; t < TAB_COUNT; t++) {
             ImGuiTabItemFlags f = ui.tabRequest == t ? ImGuiTabItemFlags_SetSelected : 0;
-            if (ImGui::BeginTabItem(kTabs[t], NULL, f)) {
+            if (ImGui::BeginTabItem(T(kTabs[t]), NULL, f)) {
                 ui.tab = t;
                 ImGui::BeginChild("page", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
                 if (ui.focusFirst) {
@@ -909,9 +946,9 @@ void SettingsScreen() {
         ui.focusFirst = true;
     }
     ImGui::Separator();
-    float bw = Px() * 6;
+    float bw = BtnW(6, T("Close"));
     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - bw);
-    bool back = ImGui::Button("Close", ImVec2(bw, 0));
+    bool back = ImGui::Button(T("Close"), ImVec2(bw, 0));
     if (ui.capture < 0 && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive() &&
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         back = true;
@@ -1214,7 +1251,7 @@ void DrawThumb(const char *statePath, bool exists, float w, float h) {
         ImVec2 a(p.x + (w - sw) * 0.5f, p.y + (h - sh) * 0.5f);
         dl->AddImage((ImTextureID)t->tex, a, ImVec2(a.x + sw, a.y + sh));
     } else {
-        const char *word = exists ? "No picture" : "Empty";
+        const char *word = T(exists ? "No picture" : "Empty");
         ImVec2 ts = ImGui::CalcTextSize(word);
         dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled),
                     word);
@@ -1233,12 +1270,12 @@ void StateLabel(const char *path, char *buf, size_t n) {
     char slot[1100];
     for (int i = 1; i <= PORT_STATE_SLOTS; i++)
         if (Frontend_SlotPath(i, slot, sizeof(slot)) && strcmp(slot, path) == 0) {
-            snprintf(buf, n, "Slot %d", i);
+            snprintf(buf, n, T("Slot %d"), i);
             return;
         }
     const char *name = path + strlen(path);
     while (name > path && name[-1] != '/' && name[-1] != '\\') name--;
-    snprintf(buf, n, "%s", strncmp(name, "auto_", 5) == 0 ? "Autosave" : name);
+    snprintf(buf, n, "%s", strncmp(name, "auto_", 5) == 0 ? T("Autosave") : name);
 }
 
 void SaveTo(const char *path) {
@@ -1264,26 +1301,29 @@ void Ask(int what, const char *path, const char *label) {
 
 void ConfirmPopup() {
     if (ui.openConfirm) {
-        ImGui::OpenPopup("Confirm");
+        ImGui::OpenPopup(T("Confirm"));
         ui.openConfirm = false;
     }
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("Confirm", NULL,
+    if (ImGui::BeginPopupModal(T("Confirm"), NULL,
                                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (ui.confirm == CONFIRM_OVERWRITE) ImGui::Text("Save over %s?", ui.confirmLabel);
-        else ImGui::Text("Delete %s? It cannot be brought back.", ui.confirmLabel);
+        const char *other = Frontend_OtherRom(ui.confirmPath);
+        if (ui.confirm == CONFIRM_OVERWRITE && other != NULL)
+            ImGui::Text(T("Save over %s? It is the %s ROM's."), ui.confirmLabel, T(other));
+        else if (ui.confirm == CONFIRM_OVERWRITE) ImGui::Text(T("Save over %s?"), ui.confirmLabel);
+        else ImGui::Text(T("Delete %s? It cannot be brought back."), ui.confirmLabel);
         ImGui::Spacing();
         float bw = Px() * 6;
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        if (ImGui::Button("No", ImVec2(bw, 0)) ||
+        if (ImGui::Button(T("No"), ImVec2(bw, 0)) ||
             (!ImGui::IsWindowAppearing() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
                                              ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))) {
             ui.confirm = CONFIRM_NONE;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button(ui.confirm == CONFIRM_OVERWRITE ? "Save" : "Delete", ImVec2(bw, 0))) {
+        if (ImGui::Button(T(ui.confirm == CONFIRM_OVERWRITE ? "Save" : "Delete"), ImVec2(bw, 0))) {
             if (ui.confirm == CONFIRM_OVERWRITE) {
                 SaveTo(ui.confirmPath);
             } else {
@@ -1300,10 +1340,22 @@ void ConfirmPopup() {
 
 float ThumbH() { return 72.0f * (float)ui.scale; }
 
+/* The rows' buttons, all as wide as the widest */
+float StateBtnW() {
+    static const char *const kTexts[] = {"Save", "Load", "Quick slot", "Delete"};
+    float w = 0;
+    for (const char *t : kTexts) {
+        float b = BtnW(6, T(t));
+        if (b > w) w = b;
+    }
+    return w;
+}
+
 /* One row: the picture, what it is, its buttons (canSave: a slot) */
 void StateRow(int id, const char *path, const char *title, bool canSave, bool quick, int slot) {
     long long t = Frontend_FileTime(path);
     bool exists = t != 0;
+    const char *other = exists ? Frontend_OtherRom(path) : NULL;
     float th = ThumbH(), tw = th * 16.0f / 9.0f;
     char when[64], label[64];
     StateLabel(path, label, sizeof(label));
@@ -1316,34 +1368,37 @@ void StateRow(int id, const char *path, const char *title, bool canSave, bool qu
     ImGui::TextUnformatted(title);
     if (quick) {
         ImGui::SameLine();
-        ImGui::TextDisabled("(quick slot)");
+        ImGui::TextDisabled("%s", T("(quick slot)"));
     }
     if (exists) ImGui::TextDisabled("%s", when);
-    else ImGui::TextDisabled("Empty");
+    else ImGui::TextDisabled("%s", T("Empty"));
+    if (other != NULL) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), T("%s ROM only"), T(other));
     ImGui::TableSetColumnIndex(2);
-    float bw = Px() * 6;
+    float bw = StateBtnW();
     if (canSave) {
-        if (ImGui::Button("Save", ImVec2(bw, 0))) {
+        if (ImGui::Button(T("Save"), ImVec2(bw, 0))) {
             if (exists) Ask(CONFIRM_OVERWRITE, path, label);
             else SaveTo(path);
         }
         ImGui::SameLine();
     }
-    if (!exists) ImGui::BeginDisabled();
-    if (ImGui::Button("Load", ImVec2(bw, 0))) LoadFrom(path);
-    if (!exists) ImGui::EndDisabled();
+    if (!exists || other != NULL) ImGui::BeginDisabled();
+    if (ImGui::Button(T("Load"), ImVec2(bw, 0))) LoadFrom(path);
+    if (!exists || other != NULL) ImGui::EndDisabled();
+    if (other != NULL && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(T("Made with the %s ROM. Start the game with that ROM to load it."), T(other));
     if (canSave) {
         if (quick) ImGui::BeginDisabled();
-        if (ImGui::Button("Quick slot", ImVec2(bw, 0))) {
+        if (ImGui::Button(T("Quick slot"), ImVec2(bw, 0))) {
             ui.edit.stateSlot = slot;
             Apply();
         }
-        ImGui::SetItemTooltip("F5 and F7 save and load this slot.");
+        ImGui::SetItemTooltip("%s", T("F5 and F7 save and load this slot."));
         if (quick) ImGui::EndDisabled();
         ImGui::SameLine();
     }
     if (!exists) ImGui::BeginDisabled();
-    if (ImGui::Button("Delete", ImVec2(bw, 0))) Ask(CONFIRM_DELETE, path, label);
+    if (ImGui::Button(T("Delete"), ImVec2(bw, 0))) Ask(CONFIRM_DELETE, path, label);
     if (!exists) ImGui::EndDisabled();
     ImGui::PopID();
 }
@@ -1354,55 +1409,55 @@ bool BeginStateTable() {
         return false;
     ImGui::TableSetupColumn("pic", ImGuiTableColumnFlags_WidthFixed, th * 16.0f / 9.0f);
     ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("do", ImGuiTableColumnFlags_WidthFixed, Px() * 12 + ImGui::GetStyle().ItemSpacing.x);
+    ImGui::TableSetupColumn("do", ImGuiTableColumnFlags_WidthFixed, StateBtnW() * 2 + ImGui::GetStyle().ItemSpacing.x);
     return true;
 }
 
 /* A hotkey's first key, for the help line */
 const char *KeyName(int action) {
     const char *k = ui.edit.bind.key[action][0][0] ? ui.edit.bind.key[action][0] : ui.edit.bind.key[action][1];
-    return k[0] ? k : "(none)";
+    return k[0] ? Frontend_KeyText(k) : T("(none)");
 }
 
 void SlotsTab() {
-    ImGui::TextDisabled("%s saves the quick slot and %s loads it; %s and %s change it.", KeyName(PORT_ACT_SAVE_STATE),
+    ImGui::TextDisabled(T("%s saves the quick slot and %s loads it; %s and %s change it."), KeyName(PORT_ACT_SAVE_STATE),
                         KeyName(PORT_ACT_LOAD_STATE), KeyName(PORT_ACT_PREV_SLOT), KeyName(PORT_ACT_NEXT_SLOT));
     if (!BeginStateTable()) return;
     for (int s = 1; s <= PORT_STATE_SLOTS; s++) {
         char path[1100], title[32];
         if (!Frontend_SlotPath(s, path, sizeof(path))) continue;
-        snprintf(title, sizeof(title), "Slot %d", s);
+        snprintf(title, sizeof(title), T("Slot %d"), s);
         StateRow(s, path, title, true, s == ui.edit.stateSlot, s);
     }
     ImGui::EndTable();
 }
 
-FrontendAutosave gAutos[PORT_AUTOSAVE_MAX + 16];
+FrontendAutosave gAutos[PORT_AUTOSAVE_MAX * 3 + 16]; /* each ROM has its own */
 
 void AutosavesTab() {
     Check("Autosave at the start of each battle and in each new area", &ui.edit.autosave) && (Apply(), true);
     ImGui::SetNextItemWidth(Px() * 14);
-    if (ImGui::SliderInt("Autosaves kept", &ui.edit.autosaveMax, 1, PORT_AUTOSAVE_MAX)) {
+    if (ImGui::SliderInt(T("Autosaves kept"), &ui.edit.autosaveMax, 1, PORT_AUTOSAVE_MAX)) {
         if (ui.edit.autosaveMax < 1) ui.edit.autosaveMax = 1;
         if (ui.edit.autosaveMax > PORT_AUTOSAVE_MAX) ui.edit.autosaveMax = PORT_AUTOSAVE_MAX;
         Apply();
     }
-    ImGui::SetItemTooltip("Older autosaves are deleted past this many.");
+    ImGui::SetItemTooltip("%s", T("Older autosaves are deleted past this many. Those of another ROM are not counted."));
     if (ui.autosDirty) {
         ui.autoCount = Frontend_ListAutosaves(gAutos, (int)(sizeof(gAutos) / sizeof(gAutos[0])));
         ui.autosDirty = false;
     }
     if (ui.autoCount == 0) {
         ImGui::Spacing();
-        ImGui::TextDisabled("No autosaves yet.");
+        ImGui::TextDisabled("%s", T("No autosaves yet."));
         return;
     }
     if (!BeginStateTable()) return;
     for (int i = 0; i < ui.autoCount; i++) {
         char title[96];
         bool battle = gAutos[i].reason == FRONTEND_AUTO_BATTLE;
-        if (gAutos[i].area[0] != 0) snprintf(title, sizeof(title), "%s: %s", battle ? "Battle" : "Entered", gAutos[i].area);
-        else snprintf(title, sizeof(title), "%s", battle ? "Battle" : "New area");
+        if (gAutos[i].area[0] != 0) snprintf(title, sizeof(title), T(battle ? "Battle: %s" : "Entered: %s"), gAutos[i].area);
+        else snprintf(title, sizeof(title), "%s", T(battle ? "Battle" : "New area"));
         StateRow(1000 + (int)gAutos[i].seq, gAutos[i].path, title, false, false, 0);
     }
     ImGui::EndTable();
@@ -1416,7 +1471,7 @@ void StatesScreen() {
     if (size.y > vp->WorkSize.y - 16.0f) size.y = vp->WorkSize.y - 16.0f;
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(size);
-    ImGui::Begin("Save states", NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+    ImGui::Begin(T("Save states"), NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                           ImGuiWindowFlags_NoScrollWithMouse);
     bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
@@ -1428,7 +1483,7 @@ void StatesScreen() {
         static const char *const kTabs[2] = {"Slots", "Autosaves"};
         for (int t = 0; t < 2; t++) {
             ImGuiTabItemFlags f = ui.statesTabRequest == t ? ImGuiTabItemFlags_SetSelected : 0;
-            if (ImGui::BeginTabItem(kTabs[t], NULL, f)) {
+            if (ImGui::BeginTabItem(T(kTabs[t]), NULL, f)) {
                 if (ui.statesTab != t) ui.autosDirty = true;
                 ui.statesTab = t;
                 ImGui::BeginChild("page", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
@@ -1450,9 +1505,9 @@ void StatesScreen() {
     }
     ConfirmPopup();
     ImGui::Separator();
-    float bw = Px() * 6;
+    float bw = BtnW(6, T("Close"));
     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - bw);
-    bool back = ImGui::Button("Close", ImVec2(bw, 0));
+    bool back = ImGui::Button(T("Close"), ImVec2(bw, 0));
     if (!popup && !ImGui::IsAnyItemActive() &&
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         back = true;
@@ -1476,25 +1531,25 @@ void OpenStates() {
 
 void PauseScreen() {
     ImGuiViewport *vp = ImGui::GetMainViewport();
-    float w = Px() * 10.0f;
+    float w = BtnW(10, T("Save states"));
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::Begin("Paused", NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+    ImGui::Begin(T("Paused"), NULL, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
     if (ui.focusFirst) {
         ImGui::SetKeyboardFocusHere();
         ui.focusFirst = false;
     }
-    if (ImGui::Button("Resume", ImVec2(w, 0))) ui.pauseDone = true, ui.pauseResult = FRONTEND_RESUME;
+    if (ImGui::Button(T("Resume"), ImVec2(w, 0))) ui.pauseDone = true, ui.pauseResult = FRONTEND_RESUME;
     if (gSaveHook == NULL) ImGui::BeginDisabled();
-    if (ImGui::Button("Save states", ImVec2(w, 0))) OpenStates();
+    if (ImGui::Button(T("Save states"), ImVec2(w, 0))) OpenStates();
     if (gSaveHook == NULL) ImGui::EndDisabled();
-    if (ImGui::Button("Settings", ImVec2(w, 0))) {
+    if (ImGui::Button(T("Settings"), ImVec2(w, 0))) {
         ui.settingsFrom = SCREEN_PAUSE;
         ui.screen = SCREEN_SETTINGS;
         ui.focusFirst = true;
     }
-    if (ImGui::Button("Quit to launcher", ImVec2(w, 0))) ui.pauseDone = true, ui.pauseResult = FRONTEND_QUIT_TO_LAUNCHER;
-    if (ImGui::Button("Exit game", ImVec2(w, 0))) ui.pauseDone = true, ui.pauseResult = FRONTEND_EXIT;
+    if (ImGui::Button(T("Quit to launcher"), ImVec2(w, 0))) ui.pauseDone = true, ui.pauseResult = FRONTEND_QUIT_TO_LAUNCHER;
+    if (ImGui::Button(T("Exit game"), ImVec2(w, 0))) ui.pauseDone = true, ui.pauseResult = FRONTEND_EXIT;
     if (ui.frames > 1 && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         ui.pauseDone = true, ui.pauseResult = FRONTEND_RESUME;
     ImGui::End();
@@ -1724,16 +1779,12 @@ BOOL Frontend_RunLauncher(char *rom, size_t size) {
     ui.start = ui.exit = false;
     ui.frames = 0;
     snprintf(ui.rom, sizeof(ui.rom), "%s", ui.edit.rom);
-    ui.romState = Frontend_CheckRom(ui.rom, FALSE, ui.romMsg, sizeof(ui.romMsg));
+    ui.romState = Frontend_CheckRom(ui.rom, FALSE, &ui.romMsg);
     /* the remembered ROM hashed again on a thread (and copied into the app's folder, if it
      * is not there yet: a build before kept it where it was picked) */
     ui.romHashPending = ui.romState != FRONTEND_ROM_BAD;
     if (ui.romHashPending) Frontend_RomJobStart(ui.rom);
-    if (ui.rom[0] != '\0' && ui.romState == FRONTEND_ROM_BAD) {
-        char msg[600];
-        snprintf(msg, sizeof(msg), "The ROM chosen before cannot be used: %s", ui.romMsg);
-        snprintf(ui.romMsg, sizeof(ui.romMsg), "%s", msg);
-    }
+    ui.romBefore = ui.rom[0] != '\0' && ui.romState == FRONTEND_ROM_BAD;
     ShotPage(&ui.screen);
     while (!ui.start && !ui.exit) {
         Uint64 t0 = SDL_GetPerformanceCounter();
@@ -1743,7 +1794,7 @@ BOOL Frontend_RunLauncher(char *rom, size_t size) {
         if (in.quit) ui.exit = true;
         PlatformSdl_PresentUi();
         if (ui.romHashPending) {
-            int r = Frontend_RomJobPoll(NULL, ui.romMsg, sizeof(ui.romMsg));
+            int r = Frontend_RomJobPoll(NULL, &ui.romMsg);
             if (r >= 0) {
                 char path[1100];
                 ui.romHashPending = false;
@@ -1808,7 +1859,7 @@ void Frontend_SetStateHooks(FrontendStateSaveFn save, FrontendStateLoadFn load) 
 void Frontend_Notice(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(gNotice, sizeof(gNotice), fmt, ap);
+    vsnprintf(gNotice, sizeof(gNotice), T(fmt), ap);
     va_end(ap);
     gNoticeAt = SDL_GetTicks();
     NoticePicDrop(); /* another notice's */
@@ -1818,7 +1869,7 @@ void Frontend_StateSaved(const char *path, int autoReason, BOOL ok, const char *
     char label[64], bmp[1200];
     StateLabel(path, label, sizeof(label));
     if (!ok) {
-        Frontend_Notice("%s: not saved (%s)", label, err != NULL ? err : "error");
+        Frontend_Notice("%s: not saved (%s)", label, err != NULL ? Frontend_Reason(err) : T("error"));
         return;
     }
     /* the picture from the next frame shown (the one the state was saved at, or the paused one) */
@@ -1847,11 +1898,20 @@ void Frontend_StateLoaded(const char *path, BOOL ok, const char *err) {
     StateLabel(path, label, sizeof(label));
     if (ok) Frontend_Notice("Loaded %s", label);
     else if (Frontend_FileTime(path) == 0) Frontend_Notice("%s is empty", label);
-    else Frontend_Notice("%s: not loaded (%s)", label, err != NULL ? err : "error");
+    else if (Frontend_OtherRom(path) != NULL) Frontend_Notice("%s is the %s ROM's: not loaded", label, T(Frontend_OtherRom(path)));
+    else Frontend_Notice("%s: not loaded (%s)", label, err != NULL ? Frontend_Reason(err) : T("error"));
 }
 
 BOOL Frontend_QuickSlotPath(char *out, size_t n) {
     return Frontend_SlotPath(Port_GetConfig()->stateSlot, out, n);
+}
+
+BOOL Frontend_MayQuickSave(void) {
+    char path[1100];
+    const char *other = Frontend_QuickSlotPath(path, sizeof(path)) ? Frontend_OtherRom(path) : NULL;
+    if (other == NULL) return TRUE;
+    Frontend_Notice("Slot %d is the %s ROM's: not saved over. Choose another quick slot.", Port_GetConfig()->stateSlot, T(other));
+    return FALSE;
 }
 
 void Frontend_ChangeQuickSlot(int delta) {
@@ -1862,8 +1922,10 @@ void Frontend_ChangeQuickSlot(int delta) {
     Port_SaveConfig(&cfg, Port_ConfigPath());
     long long t = Frontend_SlotPath(cfg.stateSlot, path, sizeof(path)) ? Frontend_FileTime(path) : 0;
     if (t != 0) {
+        const char *other = Frontend_OtherRom(path);
         FormatTime(t, when, sizeof(when));
-        Frontend_Notice("Quick slot %d  (%s)", cfg.stateSlot, when);
+        if (other != NULL) Frontend_Notice("Quick slot %d  (%s, %s ROM only)", cfg.stateSlot, when, T(other));
+        else Frontend_Notice("Quick slot %d  (%s)", cfg.stateSlot, when);
     } else {
         Frontend_Notice("Quick slot %d  (empty)", cfg.stateSlot);
     }

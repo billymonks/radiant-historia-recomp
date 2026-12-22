@@ -1,4 +1,6 @@
 # Make the Dreamcast disc
+[![en](https://img.shields.io/badge/lang-en-red.svg)](build_dreamcast.md)
+[![es](https://img.shields.io/badge/lang-es-yellow.svg)](build_dreamcast.es.md)
 
 The disc contains the game, so you make it yourself from your own ROM. Please don't share it.
 
@@ -6,7 +8,8 @@ The disc contains the game, so you make it yourself from your own ROM. Please do
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/), installed and running
 - this repository, downloaded or cloned
-- your own ROM of Radiant Historia (USA)
+- your own ROM of Radiant Historia (USA). One patched with the Tales-Tra Spanish translation (v1.1)
+  works too, and the disc is then in Spanish
 
 ## Steps
 
@@ -39,7 +42,11 @@ The controls are in the [player's guide](../port/README.md#dreamcast).
 - **"Docker is not running, or there is no toolchain image":** start Docker Desktop, then try
   again. If it still says so, repeat step 2.
 - **The ROM is refused:** it has to be the USA version, with the SHA1
-  `fa6d2b0e786ed196a911e9036e86d55027cf0fe2`.
+  `fa6d2b0e786ed196a911e9036e86d55027cf0fe2`, or an image of it that
+  [game_data/variants.txt](../game_data/variants.txt) covers, such as the Spanish translation.
+  The disc is in the language of whichever ROM is at `baserom.nds`; step 3 translates the game
+  again after you swap it. A disc of another image is built differently, and is tuned on its own
+  ([dreamcast.md](dreamcast.md), "Reading the disc" and "Code layout").
 - **It doesn't run in an emulator:** the disc is made for a real console, and some emulators lack
   a feature it uses.
 

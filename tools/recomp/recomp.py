@@ -169,9 +169,51 @@ def load_hooks():
             PATCHES[(9, at[0])] = tuple(at[1:])
 
 
+def load_variants(path):
+    """variants.txt (game_data/variants.txt): {program code SHA-1: (name, [(func, at, size)])}, the
+    cartridge images this translation covers besides the USA dump."""
+    out, code = {}, None
+    if not path.exists():
+        return out
+    for line in path.read_text().splitlines():
+        f = line.split("#")[0].split()
+        if not f:
+            continue
+        if f[0] == "code" and len(f) == 2:
+            code = f[1].lower()
+            out.setdefault(code, ["", []])
+        elif code is None:
+            sys.exit("variants.txt: a line before the first code: %s" % line.strip())
+        elif f[0] == "name":
+            out[code][0] = " ".join(f[1:])
+        elif f[0] == "range" and len(f) == 4:
+            out[code][1].append((int(f[1], 16), int(f[2], 16), int(f[3], 16)))
+        else:
+            sys.exit("variants.txt: expected code SHA1, name TEXT or range FUNC AT SIZE in: %s" % line.strip())
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+def variant_name(sha, bundle=None):
+    """What variants.txt calls the image with that program code, or None for the USA dump."""
+    v = load_variants(Path(bundle or BUNDLE or GAME_DATA) / "variants.txt").get(sha.lower())
+    return v[0] if v else None
+
+
+def load_variant():
+    """Tells armgen what the function list does not say about this ROM's code: the code that
+    belongs to a function but lies outside it (armgen.EXTRA_CODE). Nothing for the USA dump."""
+    armgen.EXTRA_CODE.clear()
+    if not ROM:
+        return
+    v = load_variants((BUNDLE or GAME_DATA) / "variants.txt").get(rom_parts()[3])
+    for func, at, size in v[1] if v else ():
+        armgen.EXTRA_CODE.setdefault((9, func), []).append((at, size))
+
+
 def write_bundle(out):
     """Writes what a release needs beside the ROM to translate it (--bundle): the ARM9's function
-    list and the tv layer's places (hooks.txt). Only addresses and sizes, no game code."""
+    list, the tv layer's places (hooks.txt) and the patched images it covers (variants.txt). Only
+    addresses and sizes, no game code."""
     out.mkdir(parents=True, exist_ok=True)
     if CONFIG.exists():  # a checkout with the symbol tables: the list from them
         lines = ["%08X %s %s %s" % (a, "thumb" if th else "arm", "-" if size is None else "%X" % size, name)
@@ -180,6 +222,7 @@ def write_bundle(out):
     else:
         (out / "funcs9.txt").write_bytes((GAME_DATA / "funcs9.txt").read_bytes())
     (out / "hooks.txt").write_bytes((GAME_DATA / "hooks.txt").read_bytes())
+    (out / "variants.txt").write_bytes((GAME_DATA / "variants.txt").read_bytes())
 
 
 def arm7_setup():
@@ -446,6 +489,8 @@ def translate(out, rom=None, bundle=None, only_files=(), progress=False):
     """Writes the whole translation to `out`. The progress bar's shares are typical stage times."""
     global ROM, BUNDLE
     ROM, BUNDLE = rom, Path(bundle) if bundle else None
+    if hasattr(rom_parts, "got"):
+        del rom_parts.got  # another ROM in the same run (build_game.py bundle --rom A --rom B)
     if not BUNDLE and not CONFIG.exists():
         BUNDLE = GAME_DATA
     if not ROM and not EXTRACT.exists():
@@ -458,6 +503,7 @@ def translate(out, rom=None, bundle=None, only_files=(), progress=False):
 
     img9, f9 = arm9_setup()
     load_hooks()
+    load_variant()
     stale = out / "r9_tv_image.c"  # left by an older version
     if stale.exists():
         stale.unlink()

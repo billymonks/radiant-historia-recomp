@@ -186,6 +186,7 @@ void Port_SetScreenshotDir(const char *dir) { snprintf(sShotDir, sizeof(sShotDir
     "                    whole pixels, slow camera moves wobble (default 0: finer)\n"        \
     "  --aspect A        tv layout: 4:3 (default), 16:9, 21:9 or auto (the window's shape); the\n"     \
     "                    field, battles and world map show more at the sides, menus stay 4:3\n"  \
+    "  --language L      the menus: en, es or auto (default: the system's)\n"               \
     "  --ui U            a wide tv layout's HUD: standard (default: the middle 4:3) or\n"         \
     "                    expanded (at the edges of the wide view)\n"       \
     "  --frame-rate N    hardware renderer: N frames a second (60, 120, 144...), the 3D\n"    \
@@ -433,6 +434,12 @@ static int ApplySetting(PortConfig *cfg, const char *key, const char *value) {
     if (strcmp(key, "pause_unfocused") == 0) { cfg->pauseUnfocused = ParseBool(value); return 1; }
     if (strcmp(key, "fast_forward_toggle") == 0) { cfg->fastForwardToggle = ParseBool(value); return 1; }
 #ifdef PORT_PC
+    if (strcmp(key, "language") == 0) {
+        if (value == NULL) return 0;
+        cfg->language = strcmp(value, "es") == 0 ? PORT_LANGUAGE_SPANISH
+                        : strcmp(value, "en") == 0 ? PORT_LANGUAGE_ENGLISH : PORT_LANGUAGE_AUTO;
+        return 2;
+    }
     if (strcmp(key, "state_slot") == 0) {
         int v;
         if (value == NULL) return 0;
@@ -511,6 +518,7 @@ static int ConfigLines(const PortConfig *cfg, char lines[][160], int max) {
     LINE("main = %s", cfg->mainScreen == PORT_SCREEN_BOTTOM ? "bottom" : "top");
     LINE("inset = %d", cfg->overlayVisible ? 1 : 0);
 #ifdef PORT_PC
+    LINE("language = %s", cfg->language == PORT_LANGUAGE_SPANISH ? "es" : cfg->language == PORT_LANGUAGE_ENGLISH ? "en" : "auto");
     LINE("show_fps = %d", cfg->showFps ? 1 : 0);
 #endif
     LINE("scale = %d", cfg->scale);

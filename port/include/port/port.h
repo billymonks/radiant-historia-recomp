@@ -63,10 +63,15 @@ typedef struct PortConfig {
     int ui;                /* PORT_UI_* (ui = standard or expanded) */
     int stateSlot;         /* the quick save state's slot, F5 and F7 (state_slot = 1 to PORT_STATE_SLOTS) */
     BOOL autosave;         /* a save state at each battle's start and each new area (autosave = 1) */
+    int language;          /* the menus' language: PORT_LANGUAGE_* (language = auto, en or es) */
     BOOL showFps;          /* the pictures shown a second, in a corner of the window (show_fps) */
     int autosaveMax;       /* autosaves kept, the oldest deleted past it (autosave_max = 1 to PORT_AUTOSAVE_MAX) */
 #endif
 } PortConfig;
+
+#define PORT_LANGUAGE_AUTO 0     /* the system's: Spanish, or else English */
+#define PORT_LANGUAGE_ENGLISH 1
+#define PORT_LANGUAGE_SPANISH 2
 
 #define PORT_STATE_SLOTS 10      /* the save state menu's numbered slots */
 #define PORT_AUTOSAVE_DEFAULT 10

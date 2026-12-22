@@ -29,6 +29,13 @@
 #define GW16(a, v) m9_wr16(&rt_cpu9, (u32)(a), (u32)(v))
 #define GW8(a, v) m9_wr8(&rt_cpu9, (u32)(a), (u32)(v))
 
+/* TRUE with the Spanish translation, by the checksum in the cartridge header's copy in RAM */
+#ifdef RT_ROM_PATCHED
+#define TV_SPANISH() (GR16(0x027FFF5Eu) == 0x9D5E)
+#else
+#define TV_SPANISH() FALSE
+#endif
+
 /* ---- calls into the game's code ---- tv_call calls the function at fn with up to eight
  * arguments and returns r0 (tv_call64: r0 | r1 << 32). Other registers and the flags are
  * restored, so a patch can call from the middle of a function. tv_call_orig calls the function
